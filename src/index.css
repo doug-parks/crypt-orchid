@@ -1,0 +1,64 @@
+/* Monochrome brutalist (R-6.6): black/white/grey, hard edges, one monospace
+   family, color only for state. */
+:root {
+  --bg: #000;
+  --fg: #fff;
+  --grey: #888;
+  --line: #444;
+  --panel: #0d0d0d;
+  --state: #ffb000; /* the ONE color: held / sounding / active */
+  font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+}
+
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+  border-radius: 0;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  background: var(--bg);
+  color: var(--fg);
+}
+
+.app {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px;
+  height: 100%;
+}
+
+.bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  border: 1px solid var(--line);
+  padding: 8px 12px;
+}
+
+.bar h1 {
+  font-size: 16px;
+  letter-spacing: 0.2em;
+}
+
+.display {
+  border: 1px solid var(--line);
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.hint {
+  color: var(--grey);
+  font-size: 12px;
+}
+
+.notes {
+  font-size: 24px;
+}

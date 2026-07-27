@@ -1,0 +1,217 @@
+/** SynthEngine — owns the AudioContext, the master FX chain and the voice
+ * allocator. Plain TS class; no React, no DOM beyond WebAudio (T-1/T-2).
+ *
+ * Master chain (R-4.6):
+ *   voices → chorus/ensemble → convolution reverb (generated IR)
+ *          → tape wow & flutter → soft saturation → tone lowpass → master gain
+ */
+import {
+  createChorus,
+  createWowFlutter,
+  generateNoiseBuffer,
+  generateReverbImpulse,
+  saturationCurve,
+  bitcrushCurve,
+  type ChorusUnit,
+  type WowFlutterUnit,
+} from './fx';
+import { PRESETS, type Preset, type SharedAssets, type Voice } from './presets';
+
+export interface SynthLike {
+  noteOn(midi: number, velocity: number): number;
+  noteOff(id: number): void;
+  releaseAll(): void;
+}
+
+const MAX_VOICES = 16; // R-4.2
+
+interface ActiveVoice {
+  id: number;
+  voice: Voice;
+  startedAt: number;
+}
+
+export const midiToFreq = (midi: number): number => 440 * 2 ** ((midi - 69) / 12);
+
+export class SynthEngine implements SynthLike {
+  readonly ctx: AudioContext;
+  private shared: SharedAssets;
+  private chorus: ChorusUnit;
+  private wowFlutter: WowFlutterUnit;
+  private convolver: ConvolverNode;
+  private wetGain: GainNode;
+  private dryGain: GainNode;
+  private toneFilter: BiquadFilterNode;
+  private masterGain: GainNode;
+  private voiceBus: GainNode;
+
+  private active: ActiveVoice[] = [];
+  private nextId = 1;
+
+  private preset: Preset = PRESETS[0];
+  private masterVolume = 0.8;
+  private reverbOffset = 0; // -1..1, offsets the preset default (R-4.5)
+  private toneOffset = 0; // -1..1 → cutoff multiplier 0.25x..4x
+
+  onStateChange?: () => void;
+
+  constructor() {
+    this.ctx = new AudioContext({ latencyHint: 'interactive' });
+    const ctx = this.ctx;
+    this.shared = {
+      noise: generateNoiseBuffer(ctx),
+      bitcrush9: bitcrushCurve(9),
+    };
+
+    this.voiceBus = ctx.createGain();
+    this.voiceBus.gain.value = 1;
+
+    this.chorus = createChorus(ctx);
+    this.voiceBus.connect(this.chorus.input);
+
+    // Reverb: dry + wet in parallel (wet amount = preset default + offset).
+    this.convolver = ctx.createConvolver();
+    this.convolver.buffer = generateReverbImpulse(ctx);
+    this.dryGain = ctx.createGain();
+    this.wetGain = ctx.createGain();
+    const reverbSum = ctx.createGain();
+    this.chorus.output.connect(this.dryGain).connect(reverbSum);
+    this.chorus.output.connect(this.convolver);
+    this.convolver.connect(this.wetGain).connect(reverbSum);
+
+    this.wowFlutter = createWowFlutter(ctx);
+    reverbSum.connect(this.wowFlutter.input as AudioNode);
+
+    const shaper = ctx.createWaveShaper();
+    shaper.curve = saturationCurve(1.4) as Float32Array<ArrayBuffer>;
+    shaper.oversample = '2x';
+    this.wowFlutter.output.connect(shaper);
+
+    this.toneFilter = ctx.createBiquadFilter();
+    this.toneFilter.type = 'lowpass';
+    this.toneFilter.Q.value = 0.4;
+    shaper.connect(this.toneFilter);
+
+    this.masterGain = ctx.createGain();
+    this.masterGain.gain.value = this.masterVolume;
+    this.toneFilter.connect(this.masterGain).connect(ctx.destination);
+
+    this.applyPresetDefaults();
+    this.ctx.onstatechange = () => this.onStateChange?.();
+  }
+
+  get running(): boolean {
+    return this.ctx.state === 'running';
+  }
+
+  /** Resume on first user gesture (R-4.8). Safe to call repeatedly. */
+  resume(): void {
+    if (this.ctx.state !== 'running') void this.ctx.resume();
+  }
+
+  suspendedHint(): boolean {
+    return this.ctx.state === 'suspended';
+  }
+
+  noteOn(midi: number, velocity: number): number {
+    // Voice stealing: oldest first (R-4.2), killed with an anti-click fade.
+    while (this.active.length >= MAX_VOICES) {
+      const oldest = this.active.shift();
+      oldest?.voice.kill();
+    }
+    const id = this.nextId++;
+    const voice = this.preset.createVoice(
+      this.ctx,
+      this.voiceBus,
+      midiToFreq(midi),
+      velocity,
+      this.shared,
+    );
+    this.active.push({ id, voice, startedAt: this.ctx.currentTime });
+    return id;
+  }
+
+  noteOff(id: number): void {
+    const idx = this.active.findIndex((v) => v.id === id);
+    if (idx === -1) return;
+    const [entry] = this.active.splice(idx, 1);
+    entry.voice.release();
+  }
+
+  releaseAll(): void {
+    for (const v of this.active) v.voice.release();
+    this.active = [];
+  }
+
+  /** Hard stop — panic. */
+  killAll(): void {
+    for (const v of this.active) v.voice.kill();
+    this.active = [];
+  }
+
+  get activeVoiceCount(): number {
+    return this.active.length;
+  }
+
+  get presetIndex(): number {
+    return PRESETS.indexOf(this.preset);
+  }
+
+  get presetName(): string {
+    return this.preset.name;
+  }
+
+  /** Preset change releases every sounding voice (T-6). */
+  setPreset(index: number): void {
+    const clamped = ((index % PRESETS.length) + PRESETS.length) % PRESETS.length;
+    if (PRESETS[clamped] === this.preset) return;
+    this.releaseAll();
+    this.preset = PRESETS[clamped];
+    this.applyPresetDefaults();
+  }
+
+  setMasterVolume(v: number): void {
+    this.masterVolume = Math.min(1, Math.max(0, v));
+    this.masterGain.gain.setTargetAtTime(this.masterVolume, this.ctx.currentTime, 0.02);
+  }
+
+  setReverbOffset(v: number): void {
+    this.reverbOffset = Math.min(1, Math.max(-1, v));
+    this.applyReverb();
+  }
+
+  setToneOffset(v: number): void {
+    this.toneOffset = Math.min(1, Math.max(-1, v));
+    this.applyTone();
+  }
+
+  getMasterVolume(): number {
+    return this.masterVolume;
+  }
+  getReverbOffset(): number {
+    return this.reverbOffset;
+  }
+  getToneOffset(): number {
+    return this.toneOffset;
+  }
+
+  private applyPresetDefaults(): void {
+    this.applyReverb();
+    this.applyTone();
+    this.chorus.setDepth(this.preset.chorus);
+    this.wowFlutter.setDepth(this.preset.wow);
+  }
+
+  private applyReverb(): void {
+    const wet = Math.min(1, Math.max(0, this.preset.reverb + this.reverbOffset));
+    const t = this.ctx.currentTime;
+    this.wetGain.gain.setTargetAtTime(wet * 1.1, t, 0.05);
+    this.dryGain.gain.setTargetAtTime(1 - wet * 0.4, t, 0.05);
+  }
+
+  private applyTone(): void {
+    const mult = 2 ** (this.toneOffset * 2); // 0.25x .. 4x
+    const cutoff = Math.min(18000, Math.max(200, this.preset.tone * mult));
+    this.toneFilter.frequency.setTargetAtTime(cutoff, this.ctx.currentTime, 0.03);
+  }
+}
