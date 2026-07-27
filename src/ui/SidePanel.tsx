@@ -1,6 +1,7 @@
 import type { AppController, Snapshot } from '../app/controller';
 import { PRESETS } from '../audio/presets';
 import type { ExtAddition, PlayStyle, SecretSetting } from '../engine/types';
+import type { ArpDirection, ArpRate, PerformMode } from '../perform/arp';
 
 /** Presets, global sound controls (R-4.5), settings, MIDI (R-5.4). */
 export function SidePanel({ controller, state }: { controller: AppController; state: Snapshot }) {
@@ -73,6 +74,55 @@ export function SidePanel({ controller, state }: { controller: AppController; st
           value={Math.round(state.toneOffset * 100)}
           aria-label="TONE, MASTER LOWPASS OFFSET"
           onChange={(e) => controller.setToneOffset(Number(e.target.value) / 100)}
+        />
+      </label>
+
+      {/* Performance modes (F-5.5/F-5.6): word labels, color only for state
+          (R-6.6). BPM lives in the voicing/key column. */}
+      <h2 className="panel-title">PERFORM</h2>
+      <Seg
+        label="MODE"
+        options={[
+          ['off', 'OFF'],
+          ['arp', 'ARP'],
+          ['arp2oct', 'ARP 2OCT'],
+        ]}
+        value={state.performMode}
+        onChange={(v) => controller.setPerformMode(v as PerformMode)}
+      />
+      <Seg
+        label="RATE"
+        options={[
+          ['1/4', '1/4'],
+          ['1/8', '1/8'],
+          ['1/8T', '1/8T'],
+          ['1/16', '1/16'],
+          ['1/16T', '1/16T'],
+          ['1/32', '1/32'],
+        ]}
+        value={state.arpRate}
+        onChange={(v) => controller.setArpRate(v as ArpRate)}
+      />
+      <Seg
+        label="DIRECTION"
+        options={[
+          ['up', 'UP'],
+          ['down', 'DOWN'],
+          ['updown', 'UP-DOWN'],
+          ['random', 'RANDOM'],
+        ]}
+        value={state.arpDirection}
+        onChange={(v) => controller.setArpDirection(v as ArpDirection)}
+      />
+      <label className="slider-row">
+        <span>GATE {state.arpGate}%</span>
+        <input
+          type="range"
+          min={10}
+          max={95}
+          value={state.arpGate}
+          aria-label="GATE LENGTH, PERCENT OF STEP"
+          onChange={(e) => controller.setArpGate(Number(e.target.value))}
         />
       </label>
 

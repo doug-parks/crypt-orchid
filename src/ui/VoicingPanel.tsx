@@ -1,7 +1,8 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { AppController, Snapshot } from '../app/controller';
 import { MAX_CLICKS } from '../engine/voicing';
 import { midiName } from '../engine/notes';
+import { BPM_MAX, BPM_MIN } from '../perform/clock';
 
 /** Voicing dial (R-3.1): pointer drag, scroll wheel, ↑/↓ (global), Home to
  * reset, PageUp/PageDown for coarse steps. Double-click resets (R-3.7).
@@ -93,6 +94,27 @@ export function VoicingPanel({ controller, state }: { controller: AppController;
         </button>
       </div>
 
+      <h2 className="panel-title">TEMPO</h2>
+      <div className="row">
+        <button
+          type="button"
+          className="ctl"
+          aria-label="BPM DOWN"
+          onClick={() => controller.setBpm(state.bpm - 1)}
+        >
+          BPM−
+        </button>
+        <BpmValue controller={controller} state={state} />
+        <button
+          type="button"
+          className="ctl"
+          aria-label="BPM UP"
+          onClick={() => controller.setBpm(state.bpm + 1)}
+        >
+          BPM+
+        </button>
+      </div>
+
       <h2 className="panel-title">KEY</h2>
       <div className="row">
         <button type="button" className="ctl" aria-label="PREVIOUS KEY, LEFT BRACKET" onClick={() => controller.cycleKey(-1)}>
@@ -136,5 +158,73 @@ export function VoicingPanel({ controller, state }: { controller: AppController;
       </div>
       {state.quickKeySelect && <p className="note-line">PRESS TYPE + NOTE TO SET KEY</p>}
     </section>
+  );
+}
+
+/** BPM readout: click (or Enter/Space) to type a value, arrow keys to step,
+ * Page Up/Down for coarse ±10. Spinbutton semantics; the clock clamps to
+ * 20–300, so the control never has to reject input, only hand it over. */
+function BpmValue({ controller, state }: { controller: AppController; state: Snapshot }) {
+  const [editing, setEditing] = useState(false);
+  const [text, setText] = useState('');
+
+  if (editing) {
+    const commit = () => {
+      const v = Number(text);
+      if (text.trim() !== '' && Number.isFinite(v)) controller.setBpm(v);
+      setEditing(false);
+    };
+    return (
+      <input
+        className="ctl bpm-input"
+        type="number"
+        inputMode="numeric"
+        min={BPM_MIN}
+        max={BPM_MAX}
+        value={text}
+        aria-label={`BPM, ${BPM_MIN} TO ${BPM_MAX}, ENTER TO CONFIRM`}
+        autoFocus /* the user just asked to edit — focus is the point */
+        onFocus={(e) => e.target.select()} /* typing replaces the old value */
+        onChange={(e) => setText(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          e.stopPropagation(); // an input owns its keys — no global note/panic actions
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            commit();
+          } else if (e.key === 'Escape') {
+            e.preventDefault();
+            setEditing(false);
+          }
+        }}
+      />
+    );
+  }
+
+  return (
+    <button
+      type="button"
+      className="ctl bpm-value"
+      role="spinbutton"
+      aria-valuemin={BPM_MIN}
+      aria-valuemax={BPM_MAX}
+      aria-valuenow={state.bpm}
+      aria-label={`BPM ${state.bpm}. CLICK TO EDIT. ARROW KEYS TO ADJUST`}
+      onClick={() => {
+        setText(String(state.bpm));
+        setEditing(true);
+      }}
+      onKeyDown={(e) => {
+        const delta =
+          e.key === 'ArrowUp' ? 1 : e.key === 'ArrowDown' ? -1 : e.key === 'PageUp' ? 10 : e.key === 'PageDown' ? -10 : 0;
+        if (delta !== 0) {
+          e.preventDefault();
+          e.stopPropagation(); // keep ↑/↓ off the global voicing dial while focused here
+          controller.setBpm(state.bpm + delta);
+        }
+      }}
+    >
+      {state.bpm} BPM
+    </button>
   );
 }

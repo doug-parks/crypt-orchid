@@ -20,6 +20,11 @@ export function Display({ state }: { state: Snapshot }) {
         </span>
         <span className="readout">{state.keyMode ? `KEY ${state.keyLabel}` : 'KEY MODE OFF'}</span>
         <span className="readout">{state.preset}</span>
+        {state.performMode !== 'off' && (
+          <span className="readout state">
+            {state.performMode === 'arp' ? 'ARP' : 'ARP 2OCT'} · {state.bpm} BPM
+          </span>
+        )}
         <span className="readout">
           {state.sustain ? 'SUSTAIN' : ''}
           {state.quickKeySelect ? ' SELECT: TYPE + NOTE' : ''}

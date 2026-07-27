@@ -161,6 +161,11 @@ button.active,
   color: var(--fg);
 }
 
+/* Performance mode active — state color, per R-6.6: color means something */
+.readout.state {
+  color: var(--state);
+}
+
 /* ─── panels ─── */
 .button-grid,
 .voicing-panel,
@@ -241,6 +246,41 @@ button.active .hint-key {
 
 .key-label {
   flex: 1 1 auto;
+}
+
+/* ─── BPM (perform clock) ─── */
+.bpm-value {
+  flex: 1 1 auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.bpm-input {
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  color: var(--fg);
+  background: var(--bg);
+  border: 1px solid var(--state); /* editing IS a state — the one color */
+  min-height: 44px;
+}
+
+.bpm-input:focus {
+  outline: none;
+}
+
+/* the native spinners fight the brutalist look and the ± buttons exist */
+.bpm-input::-webkit-outer-spin-button,
+.bpm-input::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+.bpm-input[type='number'] {
+  -moz-appearance: textfield;
+  appearance: textfield;
 }
 
 .note-line {
