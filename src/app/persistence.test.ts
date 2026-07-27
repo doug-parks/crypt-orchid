@@ -94,19 +94,14 @@ describe('corrupt-store recovery', () => {
     }
   });
 
-  it('string/array JSON keeps every named field at its default (known gap: junk index keys leak in)', () => {
-    // KNOWN DEFECT (minor): loadSettings spreads any parsed value, so a JSON
-    // string like "free" contributes enumerable index keys ("0":"f", …).
-    // The load-bearing invariant — every named setting stays valid — holds,
-    // and persist() writes back a clean object, so the junk cannot propagate.
-    // Tighten with an isPlainObject guard in loadSettings, then strengthen
-    // this test to toEqual(DEFAULT_SETTINGS).
+  it('string/array JSON yields exact defaults — no junk index keys leak in', () => {
+    // Was a KNOWN DEFECT: loadSettings spread any parsed value, so a JSON
+    // string like "free" contributed enumerable index keys ("0":"f", …).
+    // Fixed with a plain-object guard (QA BUG-001); assertion tightened to
+    // toEqual(DEFAULT_SETTINGS) as that note requested.
     for (const raw of ['"free"', '["free","simple"]']) {
       store.setItem('crypt-orchid:settings:v1', raw);
-      const s = loadSettings();
-      for (const [k, v] of Object.entries(DEFAULT_SETTINGS)) {
-        expect(s[k as keyof PersistedSettings], `raw=${raw} field=${k}`).toEqual(v);
-      }
+      expect(loadSettings(), `raw=${raw}`).toEqual(DEFAULT_SETTINGS);
     }
   });
 

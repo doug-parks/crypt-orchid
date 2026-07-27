@@ -258,6 +258,29 @@ describe('B4: resetToDefaults releases latched buttons through the engine', () =
   });
 });
 
+describe('S2: corrupt store cannot brick the app', () => {
+  it('keyIndex:"x" — the blank-page repro — still builds a working snapshot', () => {
+    localStorage.setItem('crypt-orchid:settings:v1', JSON.stringify({ keyIndex: 'x' }));
+    const { ctl, synth } = makeRig();
+    const snap = ctl.getSnapshot(); // used to throw via KEYS[NaN] → keyName(undefined)
+    expect(snap.keyIndex).toBe(0);
+    expect(typeof snap.keyLabel).toBe('string');
+    ctl.noteDown({ pc: 0, octave: 0 });
+    expect(synth.active.size).toBe(1);
+    ctl.noteUp({ pc: 0, octave: 0 });
+    expect(synth.active.size).toBe(0);
+  });
+
+  it('string JSON store yields a controller on exact defaults', () => {
+    localStorage.setItem('crypt-orchid:settings:v1', '"free"');
+    const { ctl } = makeRig();
+    const snap = ctl.getSnapshot();
+    expect(snap.playStyle).toBe('advanced');
+    expect(snap.presetIndex).toBe(0);
+    expect(snap.keyIndex).toBe(0);
+  });
+});
+
 describe('S5: latch state stays in step with the engine', () => {
   it('the type press that completes Quick Key Select is not recorded as latched', () => {
     const { ctl, synth } = makeRig();
