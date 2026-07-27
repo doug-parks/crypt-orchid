@@ -70,8 +70,16 @@ export class SynthEngine implements SynthLike {
     this.voiceBus.connect(this.chorus.input);
 
     // Reverb: dry + wet in parallel (wet amount = preset default + offset).
+    // The IR render (3.5 s of stereo samples) is deferred off the
+    // construction critical path (S9, first-interactive budget 1.5 s):
+    // rendered at idle, and forced by resume() before any sound can reach
+    // the wet path. A convolver with no buffer passes silence — safe.
     this.convolver = ctx.createConvolver();
-    this.convolver.buffer = generateReverbImpulse(ctx);
+    const schedule =
+      typeof requestIdleCallback === 'function'
+        ? requestIdleCallback
+        : (fn: () => void) => setTimeout(fn, 0);
+    schedule(() => this.ensureReverbIR());
     this.dryGain = ctx.createGain();
     this.wetGain = ctx.createGain();
     const reverbSum = ctx.createGain();
@@ -104,8 +112,13 @@ export class SynthEngine implements SynthLike {
     return this.ctx.state === 'running';
   }
 
+  private ensureReverbIR(): void {
+    if (!this.convolver.buffer) this.convolver.buffer = generateReverbImpulse(this.ctx);
+  }
+
   /** Resume on first user gesture (R-4.8). Safe to call repeatedly. */
   resume(): void {
+    this.ensureReverbIR(); // guaranteed before the first audible note
     if (this.ctx.state !== 'running') {
       this.ctx.resume().catch(() => {
         /* no user activation yet — retried on the next gesture (B3) */
