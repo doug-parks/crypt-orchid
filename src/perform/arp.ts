@@ -91,7 +91,7 @@ export function noteAtStep(
       return pool[n - 1 - (step % n)];
     case 'updown': {
       if (n <= 2) return pool[step % n];
-      const period = 2 * n - 2;
+      const period = sequenceLength(n, 'updown');
       const i = step % period;
       return pool[i < n ? i : period - i];
     }

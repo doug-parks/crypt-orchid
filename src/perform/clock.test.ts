@@ -104,15 +104,31 @@ describe('MasterClock — lookahead scheduling', () => {
     expect(times[4]).toBeCloseTo(0.21, 10);
   });
 
-  it('stop() halts scheduling; a late ticker callback after stop is inert', () => {
+  it('stop() halts scheduling but keeps the ticker alive; ticks are inert', () => {
     const r = rig(0.05);
     r.clock.start();
     const count = r.events.length;
     r.clock.stop();
-    r.advance(1); // stale callback (already removed) — and none registered
+    r.advance(1); // idle ticks — the running gate makes them no-ops
     r.fire();
     expect(r.events.length).toBe(count);
+    expect(r.clock.running).toBe(false);
+    // staccato playing must not churn one worker per chord: stop() does NOT
+    // terminate — only dispose() does
+    expect(r.tickerStops).toBe(0);
+    r.clock.dispose();
     expect(r.tickerStops).toBe(1);
+  });
+
+  it('start after dispose() lazily recreates the ticker', () => {
+    const r = rig(0.05);
+    r.clock.start();
+    r.clock.dispose();
+    r.clock.start();
+    expect(r.tickerStarts).toBe(2);
+    expect(r.clock.running).toBe(true);
+    r.clock.dispose();
+    expect(r.tickerStops).toBe(2);
   });
 
   it('restart while running resets to step 0 at the current time WITHOUT respawning the ticker', () => {
@@ -123,6 +139,20 @@ describe('MasterClock — lookahead scheduling', () => {
     r.clock.start(); // chord change → restart
     expect(r.tickerStarts).toBe(1); // no worker churn per chord
     expect(r.events[before]).toEqual({ time: 0.2, step: 0 });
+  });
+
+  it('CATCH-UP: a main-thread stall jumps the clock instead of firing the backlog', () => {
+    const r = rig(0.05);
+    r.clock.start(); // schedules steps 0 (t=0) and 1 (t=0.05); nextTime = 0.1
+    r.advance(1); // 1 s stall — naive loop would burst ~18 backlogged steps
+    const backlog = r.events.filter((e) => e.time > 0.05 && e.time < 1 - 0.25);
+    expect(backlog.length).toBe(0); // the stall window scheduled NOTHING
+    // phase preserved: the skipped steps advanced the counter, so the next
+    // event lands on the original grid with the original parity
+    const next = r.events[2];
+    expect(next.time).toBeCloseTo(1.0, 9);
+    expect(next.step).toBe(20); // 1.0 / 0.05 — exactly the grid position
+    expect(r.events[3]).toEqual({ time: expect.closeTo(1.05, 9) as number, step: 21 });
   });
 
   it('bpm clamps to 20–300, rounds, and ignores non-finite values', () => {

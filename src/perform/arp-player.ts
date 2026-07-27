@@ -131,6 +131,13 @@ export class ArpPlayer {
     this.flush(true);
   }
 
+  /** Terminate the clock's ticker (app detach / page unload). Safe to call
+   * repeatedly; a later start() recreates the ticker lazily. */
+  dispose(): void {
+    this.panic();
+    this.clock.dispose();
+  }
+
   /** The pitch set currently cycling — for the NOTES SOUNDING readout. */
   poolNotes(): number[] {
     return [...this.pool];
@@ -158,6 +165,8 @@ export class ArpPlayer {
       const id = this.sink.noteOn(midi, this.velocity, time);
       const offAt = time + Math.max(MIN_GATE_S, dur * (this.gate_ / 100));
       this.sink.noteOff(id, offAt); // the off is committed with the on — hygiene by construction
+      // One small tracking record per note EVENT (not per tick) — the price
+      // of cancellability; the tick path allocates nothing else.
       this.scheduled.push({ id, startAt: time, offAt });
       this.prune(this.sink.now());
     }

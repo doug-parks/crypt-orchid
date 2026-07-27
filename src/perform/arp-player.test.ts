@@ -95,7 +95,7 @@ describe('ArpPlayer — scheduling', () => {
     const r = rig();
     r.player.setMode('arp');
     r.player.start(TRIAD, 100); // gate default 60%, step 0.25
-    r.advance(1);
+    run(r, 1);
     expect(r.sink.ons.length).toBeGreaterThan(3);
     for (const on of r.sink.ons) {
       const off = r.sink.offs.find((o) => o.id === on.id);
@@ -189,7 +189,8 @@ describe('ArpPlayer — scheduling', () => {
     expect(pending.length).toBeGreaterThan(0);
     r.player.stop();
     expect(r.player.running).toBe(false);
-    expect(r.tickerActive()).toBe(false);
+    expect(r.player.clock.running).toBe(false);
+    expect(r.tickerActive()).toBe(true); // ticker stays warm — no churn per chord
     for (const id of pending) expect(r.sink.kills).toContain(id);
     const sounding = r.sink.ons.find((e) => e.when === 0)!;
     expect(
@@ -214,7 +215,20 @@ describe('ArpPlayer — scheduling', () => {
     r.player.panic();
     for (const e of live) expect(r.sink.kills).toContain(e.id);
     expect(r.player.running).toBe(false);
+    expect(r.player.clock.running).toBe(false);
+  });
+
+  it('dispose() terminates the ticker; a later start recreates it', () => {
+    const r = rig();
+    r.player.setMode('arp');
+    r.player.start(TRIAD, 100);
+    expect(r.tickerActive()).toBe(true);
+    r.player.dispose();
     expect(r.tickerActive()).toBe(false);
+    expect(r.player.running).toBe(false);
+    r.player.start(TRIAD, 100); // app re-attach: works again
+    expect(r.tickerActive()).toBe(true);
+    expect(r.tickerStarts()).toBe(2);
   });
 
   it('mode OFF stops a running arp; OFF mode schedules nothing', () => {
@@ -233,9 +247,9 @@ describe('ArpPlayer — scheduling', () => {
     const r = rig();
     r.player.setMode('arp');
     r.player.start(TRIAD, 100);
-    r.advance(0.3);
+    run(r, 0.3);
     r.player.setMode('arp2oct');
-    r.advance(2);
+    run(r, 2);
     const midis = new Set(r.sink.ons.map((e) => e.midi));
     expect(midis.has(72)).toBe(true); // octave copies now in play
     expect(midis.has(79)).toBe(true);
