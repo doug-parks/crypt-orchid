@@ -12,7 +12,18 @@ interface Entry {
 export class NoteRegistry {
   private byNote = new Map<number, Entry>();
 
-  constructor(private synth: SynthLike) {}
+  constructor(private synth: SynthLike) {
+    // N1: when the allocator steals a voice, its note is already silent —
+    // drop the stale entry so notes() never lists pitches that stopped.
+    synth.onVoiceStolen = (voiceId) => {
+      for (const [midi, entry] of this.byNote) {
+        if (entry.voiceId === voiceId) {
+          this.byNote.delete(midi);
+          break;
+        }
+      }
+    };
+  }
 
   /** Increment refcount for a MIDI note; starts a voice on 0 → 1. */
   on(midi: number, velocity: number): void {

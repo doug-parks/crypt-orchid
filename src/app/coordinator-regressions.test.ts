@@ -41,6 +41,64 @@ function rig(style: PlayStyle = 'advanced') {
 
 const C = { pc: 0, octave: 0 };
 
+/** N1: fake allocator with a tiny voice cap that steals oldest-first and
+ * reports the stolen id, mirroring SynthEngine.noteOn. */
+class StealingSynth implements SynthLike {
+  active = new Map<number, number>(); // voiceId → midi
+  onVoiceStolen?: (voiceId: number) => void;
+  private nextId = 1;
+  constructor(private maxVoices: number) {}
+  noteOn(midi: number): number {
+    while (this.active.size >= this.maxVoices) {
+      const [oldest] = this.active.keys();
+      this.active.delete(oldest);
+      this.onVoiceStolen?.(oldest);
+    }
+    const id = this.nextId++;
+    this.active.set(id, midi);
+    return id;
+  }
+  noteOff(id: number): void {
+    this.active.delete(id);
+  }
+  releaseAll(): void {
+    this.active.clear();
+  }
+}
+
+describe('N1: voice stealing evicts the stolen registry entry', () => {
+  it('NOTES SOUNDING never lists a pitch whose voice was stolen', () => {
+    const synth = new StealingSynth(2);
+    const registry = new NoteRegistry(synth);
+    registry.on(60, 100);
+    registry.on(64, 100);
+    registry.on(67, 100); // steals the voice sounding 60
+
+    expect(registry.notes()).toEqual([64, 67]); // 60 is silent — not listed
+    expect(registry.size).toBe(2);
+
+    // The stale-free registry still releases cleanly.
+    registry.off(64);
+    registry.off(67);
+    expect(registry.size).toBe(0);
+    expect(synth.active.size).toBe(0);
+  });
+
+  it('a refcounted note whose voice is stolen is evicted regardless of count', () => {
+    const synth = new StealingSynth(1);
+    const registry = new NoteRegistry(synth);
+    registry.on(60, 100);
+    registry.on(60, 100); // refcount 2, same voice
+    registry.on(72, 100); // steals 60's voice
+    expect(registry.notes()).toEqual([72]);
+    // Releasing the stale claims is a no-op, not a crash or a wrong noteOff.
+    registry.off(60);
+    registry.off(60);
+    expect(registry.notes()).toEqual([72]);
+    expect(synth.active.size).toBe(1);
+  });
+});
+
 describe('S3: Add Note claims a pedal-sustained note (ownership transfer)', () => {
   it('extension landing on a pedal-held pitch: pedal up keeps it, key up silences', () => {
     const r = rig();

@@ -21,6 +21,9 @@ export interface SynthLike {
   noteOn(midi: number, velocity: number): number;
   noteOff(id: number): void;
   releaseAll(): void;
+  /** Invoked when a voice is stolen (killed to make room) during noteOn, so
+   * the caller can evict its bookkeeping for the silenced voice (N1). */
+  onVoiceStolen?: (voiceId: number) => void;
 }
 
 const MAX_VOICES = 16; // R-4.2
@@ -54,6 +57,7 @@ export class SynthEngine implements SynthLike {
   private toneOffset = 0; // -1..1 → cutoff multiplier 0.25x..4x
 
   onStateChange?: () => void;
+  onVoiceStolen?: (voiceId: number) => void;
 
   constructor() {
     this.ctx = new AudioContext({ latencyHint: 'interactive' });
@@ -132,9 +136,14 @@ export class SynthEngine implements SynthLike {
 
   noteOn(midi: number, velocity: number): number {
     // Voice stealing: oldest first (R-4.2), killed with an anti-click fade.
+    // The stolen id is reported so the registry can drop its entry (N1) —
+    // otherwise NOTES SOUNDING keeps listing silent pitches.
     while (this.active.length >= MAX_VOICES) {
       const oldest = this.active.shift();
-      oldest?.voice.kill();
+      if (oldest) {
+        oldest.voice.kill();
+        this.onVoiceStolen?.(oldest.id);
+      }
     }
     const id = this.nextId++;
     const voice = this.preset.createVoice(
