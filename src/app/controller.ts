@@ -3,8 +3,8 @@
 import { SynthEngine } from '../audio/synth-engine';
 import { ChordEngine } from '../engine/chord-engine';
 import { VoicingEngine } from '../engine/voicing';
-import { allKeys, keyName, midiName } from '../engine/notes';
-import type { EngineChord, ExtId, NoteId, TypeId } from '../engine/types';
+import { allKeys, keyName, midiName, pcOf } from '../engine/notes';
+import type { EngineChord, ExtId, Mode, NoteId, TypeId } from '../engine/types';
 import { Coordinator } from './coordinator';
 import { NoteRegistry } from './note-registry';
 import { actionForCode } from './keyboard-map';
@@ -27,6 +27,7 @@ export interface Snapshot {
   awake: boolean;
   voicingClicks: number;
   voicingMode: string;
+  quickKeySelect: boolean;
 }
 
 const KEYS = allKeys();
@@ -39,6 +40,7 @@ export class AppController {
   readonly coordinator: Coordinator;
 
   private keyIndex = 0; // index into KEYS
+  private quickSelect: { mode: Mode | null } | null = null;
   private heldCodes = new Set<string>();
   private listeners = new Set<() => void>();
   private cachedSnapshot: Snapshot | null = null;
@@ -88,6 +90,19 @@ export class AppController {
   // ── semantic actions (shared by keyboard / pointer / MIDI) ───────────────
   noteDown(note: NoteId, velocity = 100): void {
     this.synth.resume();
+    if (this.quickSelect) {
+      // Quick Key Select (R-2.6): type button chose the mode, note key the tonic.
+      const mode = this.quickSelect.mode ?? KEYS[this.keyIndex].mode;
+      const idx = KEYS.findIndex((k) => pcOf(k.tonic) === note.pc % 12 && k.mode === mode);
+      if (idx !== -1) {
+        this.keyIndex = idx;
+        this.engine.settings.key = KEYS[idx];
+        this.engine.settings.keyMode = true;
+      }
+      this.quickSelect = null;
+      this.notify();
+      return;
+    }
     this.engine.noteDown(note, velocity);
     this.notify();
   }
@@ -97,6 +112,11 @@ export class AppController {
   }
   typeDown(t: TypeId): void {
     this.synth.resume();
+    if (this.quickSelect) {
+      this.quickSelect.mode = t === 'min' ? 'minor' : 'major';
+      this.notify();
+      return;
+    }
     this.engine.typeDown(t);
     this.notify();
   }
@@ -157,6 +177,18 @@ export class AppController {
     this.notify();
   }
 
+  /** Long-press on the key control arms Quick Key Select (R-2.6). */
+  armQuickKeySelect(): void {
+    this.quickSelect = { mode: null };
+    this.notify();
+  }
+
+  cancelQuickKeySelect(): void {
+    if (!this.quickSelect) return;
+    this.quickSelect = null;
+    this.notify();
+  }
+
   setPreset(index: number): void {
     this.coordinator.silence(); // guaranteed release on preset change (T-6)
     this.synth.setPreset(index);
@@ -164,6 +196,7 @@ export class AppController {
   }
 
   panic(): void {
+    this.quickSelect = null;
     this.engine.allOff();
     this.coordinator.silence();
     this.synth.killAll();
@@ -271,6 +304,7 @@ export class AppController {
       awake: this.synth.running,
       voicingClicks: this.voicing.getClicks(),
       voicingMode: this.voicing.mode,
+      quickKeySelect: this.quickSelect !== null,
     };
     return this.cachedSnapshot;
   };
