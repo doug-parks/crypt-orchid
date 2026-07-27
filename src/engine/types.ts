@@ -54,6 +54,14 @@ export interface EngineChord {
   spelled: string[];
 }
 
+export interface EngineSettingsShape {
+  playStyle: PlayStyle;
+  extAddition: ExtAddition;
+  secrets: SecretSetting;
+  keyMode: boolean;
+  key: KeySig;
+}
+
 export type EngineEvent =
   | { kind: 'trigger'; chord: EngineChord; velocity: number }
   | { kind: 'add'; chord: EngineChord; velocity: number }

@@ -8,8 +8,7 @@ export function App() {
     return () => controller.detach(window);
   }, [controller]);
 
-  const snap = useSyncExternalStore(controller.subscribe, () => JSON.stringify(controller.snapshot()));
-  const state = JSON.parse(snap) as ReturnType<AppController['snapshot']>;
+  const state = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
 
   return (
     <main className="app">
@@ -17,14 +16,25 @@ export function App() {
         <h1>CRYPT ORCHID</h1>
         <span>{state.preset}</span>
       </header>
-      <section className="display" aria-live="off">
-        {!state.awake ? (
-          <p className="hint">PRESS ANY KEY TO WAKE THE CRYPT</p>
-        ) : (
-          <p className="hint">A W S E D F T G Y H U J K — NOTES · ESC — PANIC · Z/X — OCTAVE</p>
-        )}
-        <p className="notes">{state.notes.join(' ') || '—'}</p>
-        <p className="hint">OCTAVE C{state.octave}</p>
+      <section className="display">
+        <p className="symbol">{state.chord?.symbol ?? '—'}</p>
+        <p className="notes">{state.chord ? state.chord.spelled.join(' ') : ''}</p>
+        <p className="notes">{state.soundingNames.join(' ')}</p>
+        <p className="hint">
+          {state.keyMode ? `KEY ${state.keyLabel} · ${state.chord?.roman ?? ''}` : 'KEY MODE OFF'} ·
+          OCTAVE C{state.octave} · {state.playStyle.toUpperCase()}
+          {state.sustain ? ' · SUSTAIN' : ''}
+        </p>
+        {!state.awake && <p className="hint">PRESS ANY KEY TO WAKE THE CRYPT</p>}
+      </section>
+      <section className="display">
+        <p className="hint">
+          NOTES A–K · TYPES 1–4 (DIM MIN MAJ SUS) · EXTS 5–8 (6 m7 M7 9) · DIAL ↑↓ · SPACE SUSTAIN
+          · ESC PANIC
+        </p>
+        <p className="notes">
+          {state.heldTypes.join(' ').toUpperCase()} {state.heldExts.join(' ')}
+        </p>
       </section>
     </main>
   );

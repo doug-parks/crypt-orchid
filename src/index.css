@@ -62,3 +62,10 @@ body,
 .notes {
   font-size: 24px;
 }
+
+/* The chord symbol is the largest element on screen by a wide margin (R-6.6) */
+.symbol {
+  font-size: 96px;
+  font-weight: 700;
+  line-height: 1;
+}
