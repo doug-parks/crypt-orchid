@@ -162,11 +162,22 @@ export function VoicingPanel({ controller, state }: { controller: AppController;
 }
 
 /** BPM readout: click (or Enter/Space) to type a value, arrow keys to step,
- * Page Up/Down for coarse ±10. Spinbutton semantics; the clock clamps to
- * 20–300, so the control never has to reject input, only hand it over. */
+ * Page Up/Down for coarse ±10, Home/End for min/max. Spinbutton semantics;
+ * the clock clamps to 20–300, so the control never has to reject input,
+ * only hand it over. */
 function BpmValue({ controller, state }: { controller: AppController; state: Snapshot }) {
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState('');
+  const btnRef = useRef<HTMLButtonElement>(null);
+  const wasEditing = useRef(false);
+
+  // Commit/cancel unmounts the input and focus would fall to <body> — a
+  // keyboard user's position must land back on the spinbutton. The ref
+  // guards the first mount (never editing → no focus grab on page load).
+  useEffect(() => {
+    if (wasEditing.current && !editing) btnRef.current?.focus();
+    wasEditing.current = editing;
+  }, [editing]);
 
   if (editing) {
     const commit = () => {
@@ -203,18 +214,27 @@ function BpmValue({ controller, state }: { controller: AppController; state: Sna
 
   return (
     <button
+      ref={btnRef}
       type="button"
       className="ctl bpm-value"
       role="spinbutton"
       aria-valuemin={BPM_MIN}
       aria-valuemax={BPM_MAX}
       aria-valuenow={state.bpm}
-      aria-label={`BPM ${state.bpm}. CLICK TO EDIT. ARROW KEYS TO ADJUST`}
+      /* no value here — aria-valuenow carries it; duplicating it makes
+         screen readers announce the number twice */
+      aria-label="BPM. CLICK TO EDIT. ARROW KEYS TO ADJUST"
       onClick={() => {
         setText(String(state.bpm));
         setEditing(true);
       }}
       onKeyDown={(e) => {
+        if (e.key === 'Home' || e.key === 'End') {
+          e.preventDefault();
+          e.stopPropagation();
+          controller.setBpm(e.key === 'Home' ? BPM_MIN : BPM_MAX);
+          return;
+        }
         const delta =
           e.key === 'ArrowUp' ? 1 : e.key === 'ArrowDown' ? -1 : e.key === 'PageUp' ? 10 : e.key === 'PageDown' ? -10 : 0;
         if (delta !== 0) {

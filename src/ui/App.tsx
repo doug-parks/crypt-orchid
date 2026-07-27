@@ -19,6 +19,16 @@ function getController(): AppController {
   return sharedController;
 }
 
+// HMR: swapping this module orphans the old controller — its worker-backed
+// arp clock would keep scheduling into the shared AudioContext (ghost arps).
+// Panic and terminate the ticker before the new module takes over.
+if (import.meta.hot) {
+  import.meta.hot.dispose(() => {
+    sharedController?.panic();
+    sharedController?.arp.dispose();
+  });
+}
+
 /** How long the chord symbol must hold still before it is announced (S8). */
 const ANNOUNCE_DEBOUNCE_MS = 300;
 

@@ -92,6 +92,7 @@ export function SidePanel({ controller, state }: { controller: AppController; st
       />
       <Seg
         label="RATE"
+        columns={3} /* six options — two rows of three keeps them legible */
         options={[
           ['1/4', '1/4'],
           ['1/8', '1/8'],
@@ -199,16 +200,18 @@ function Seg({
   options,
   value,
   onChange,
+  columns,
 }: {
   label: string;
   options: Array<[string, string]>;
   value: string;
   onChange: (v: string) => void;
+  columns?: number;
 }) {
   return (
     <div className="seg" role="group" aria-label={label}>
       <span className="seg-label">{label}</span>
-      <div className="seg-buttons">
+      <div className={`seg-buttons ${columns === 3 ? 'cols-3' : ''}`}>
         {options.map(([v, text]) => (
           <button
             key={v}

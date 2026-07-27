@@ -419,6 +419,28 @@ input[type='checkbox']:checked {
   border-left-width: 1px;
 }
 
+/* six-option segs (RATE) wrap into a 2×3 grid — 32px cells × 6 across the
+   narrow panel were unusable */
+.seg-buttons.cols-3 {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+}
+
+.seg-buttons.cols-3 .seg-btn:nth-child(3n + 1) {
+  border-left-width: 1px;
+}
+
+.seg-buttons.cols-3 .seg-btn:nth-child(n + 4) {
+  border-top-width: 0; /* collapse the seam between the two rows */
+}
+
+/* R-6.6 hit targets on touch: 32px segs are a mouse affordance */
+@media (pointer: coarse) {
+  .seg-btn {
+    min-height: 44px;
+  }
+}
+
 .midi-list {
   display: flex;
   flex-direction: column;
