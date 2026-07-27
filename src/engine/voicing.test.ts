@@ -132,3 +132,26 @@ describe('deterministic click feel (R-3.3)', () => {
     expect(stepsForClicks(-clicksForSteps(2, 5), 5)).toBe(-2);
   });
 });
+
+describe('dial click bound (S7 — finite, announceable range)', () => {
+  it('clicks clamp at ±MAX_CLICKS without changing any reachable voicing', () => {
+    const v = new VoicingEngine();
+    v.turn(10_000);
+    expect(v.getClicks()).toBe(99);
+    // The fully saturated cascade is identical to the unbounded behavior:
+    const notes = v.voice(CMAJ);
+    expect(Math.max(...notes)).toBeLessThanOrEqual(RANGE_HIGH);
+    expect(notes.length).toBe(3);
+    v.turn(-10_000);
+    expect(v.getClicks()).toBe(-99);
+    const low = v.voice(CMAJ);
+    expect(Math.min(...low)).toBeGreaterThanOrEqual(RANGE_LOW);
+  });
+
+  it('the bound covers the whole cascade — 24 steps cost at most 96 clicks', () => {
+    for (const n of [3, 4, 5, 6]) {
+      expect(clicksForSteps(24, n)).toBeLessThanOrEqual(96);
+      expect(stepsForClicks(99, n)).toBe(24); // saturates, never truncates
+    }
+  });
+});

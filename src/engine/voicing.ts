@@ -29,6 +29,11 @@ export function stepsForClicks(clicks: number, n: number): number {
   return dir * steps;
 }
 
+/** Dial click bound. The cascade caps at 24 inversion steps costing 2–4
+ * clicks each (≤ 96 total), so ±99 covers every reachable voicing while
+ * giving the dial a finite, announceable range (aria-valuemin/max, R-6.5). */
+export const MAX_CLICKS = 99;
+
 export class VoicingEngine {
   private clicks = 0;
   mode: VoicingMode = 'octave';
@@ -38,7 +43,7 @@ export class VoicingEngine {
   readonly splitPc = 6;
 
   turn(delta: number): void {
-    this.clicks += delta;
+    this.clicks = Math.min(MAX_CLICKS, Math.max(-MAX_CLICKS, this.clicks + delta));
   }
 
   /** Double-click reset (R-3.7). */
