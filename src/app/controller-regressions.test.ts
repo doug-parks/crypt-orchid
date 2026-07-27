@@ -226,3 +226,75 @@ describe('B2: MIDI note-off carries note-on identity', () => {
     expect(synth.active.size).toBe(0);
   });
 });
+
+describe('B4: resetToDefaults releases latched buttons through the engine', () => {
+  it('latch Maj → reset → engine holds nothing; the next press is a single note', () => {
+    const { ctl, synth } = makeRig();
+    ctl.pointerType('maj', 'down'); // latched
+    ctl.pointerType('maj', 'up');
+    expect(ctl.getSnapshot().heldTypes).toEqual(['maj']);
+
+    ctl.resetToDefaults();
+    expect(ctl.getSnapshot().heldTypes).toEqual([]); // engine really released
+    expect(ctl.getSnapshot().latchedTypes).toEqual([]);
+    expect(ctl.getSnapshot().latchedExts).toEqual([]);
+
+    ctl.noteDown({ pc: 0, octave: 0 });
+    expect(synth.active.size).toBe(1); // single note, not a phantom chord
+    ctl.noteUp({ pc: 0, octave: 0 });
+    expect(synth.active.size).toBe(0);
+  });
+
+  it('latched extension is released too, and the pads unlight', () => {
+    const { ctl } = makeRig();
+    ctl.pointerType('maj', 'down');
+    ctl.pointerExt('m7', 'down');
+    ctl.resetToDefaults();
+    const snap = ctl.getSnapshot();
+    expect(snap.heldTypes).toEqual([]);
+    expect(snap.heldExts).toEqual([]);
+    expect(snap.latchedTypes).toEqual([]);
+    expect(snap.latchedExts).toEqual([]);
+  });
+});
+
+describe('S5: latch state stays in step with the engine', () => {
+  it('the type press that completes Quick Key Select is not recorded as latched', () => {
+    const { ctl, synth } = makeRig();
+    ctl.armQuickKeySelect();
+    ctl.pointerType('min', 'down'); // picks the mode — consumed, never latched
+    ctl.pointerType('min', 'up');
+    ctl.noteDown({ pc: 0, octave: 0 }); // completes selection: C minor
+    expect(ctl.getSnapshot().quickKeySelect).toBe(false);
+    expect(ctl.getSnapshot().latchedTypes).toEqual([]);
+
+    // The very next tap must ENGAGE the type — not un-latch a phantom.
+    ctl.pointerType('min', 'down');
+    expect(ctl.getSnapshot().heldTypes).toEqual(['min']);
+    expect(ctl.getSnapshot().latchedTypes).toEqual(['min']);
+    ctl.noteDown({ pc: 2, octave: 0 });
+    expect(synth.active.size).toBe(3); // chord sounds on that press
+    ctl.noteUp({ pc: 2, octave: 0 });
+    ctl.pointerType('min', 'down'); // and un-latching still works
+    expect(ctl.getSnapshot().heldTypes).toEqual([]);
+    expect(ctl.getSnapshot().latchedTypes).toEqual([]);
+  });
+
+  it('panic clears latches AND the engine held state together — no desync', () => {
+    const { ctl, synth } = makeRig();
+    ctl.pointerType('maj', 'down');
+    ctl.pointerExt('9', 'down');
+    ctl.panic();
+    const snap = ctl.getSnapshot();
+    expect(snap.latchedTypes).toEqual([]);
+    expect(snap.heldTypes).toEqual([]);
+    expect(snap.latchedExts).toEqual([]);
+    expect(snap.heldExts).toEqual([]);
+    // Next tap engages cleanly (would have been dead one press on desync).
+    ctl.pointerType('maj', 'down');
+    ctl.noteDown({ pc: 0, octave: 0 });
+    expect(synth.active.size).toBe(3);
+    ctl.noteUp({ pc: 0, octave: 0 });
+    expect(synth.active.size).toBe(0);
+  });
+});

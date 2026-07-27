@@ -153,9 +153,10 @@ export class AppController {
 
   resetToDefaults(): void {
     clearSettings();
+    // panic() releases every latched button through the normal typeUp/extUp
+    // path (B4) — clearing the sets without releasing left the engine holding
+    // the chord type, so the next key press sounded a chord.
     this.panic();
-    this.latchedTypes.clear();
-    this.latchedExts.clear();
     this.latch = true;
     this.voicing.reset();
     this.voicing.setOctave(4);
@@ -262,6 +263,13 @@ export class AppController {
 
   /** Pointer press on a type button: latch toggles, momentary holds (R-1.8). */
   pointerType(t: TypeId, phase: 'down' | 'up'): void {
+    if (this.quickSelect) {
+      // Quick Key Select (S5): this press picks the mode and is consumed by
+      // typeDown's armed branch — the engine never holds it, so it must NOT
+      // be recorded as latched (that left the button dead for one press).
+      if (phase === 'down') this.typeDown(t);
+      return;
+    }
     if (!this.latch) {
       if (phase === 'down') this.typeDown(t);
       else this.typeUp(t);
@@ -377,14 +385,19 @@ export class AppController {
   }
   setLatch(on: boolean): void {
     this.latch = on;
-    if (!on) {
-      // Releasing latch releases everything it was holding.
-      for (const t of this.latchedTypes) this.typeUp(t);
-      for (const e of this.latchedExts) this.extUp(e);
-      this.latchedTypes.clear();
-      this.latchedExts.clear();
-    }
+    if (!on) this.releaseAllLatches();
     this.notify();
+  }
+
+  /** The ONE path that unwinds latch state (B4/S5): every latched button is
+   * released through the normal typeUp/extUp flow so latchedTypes/latchedExts
+   * and the engine's held state can never diverge. Used by setLatch(false),
+   * panic, and resetToDefaults. */
+  private releaseAllLatches(): void {
+    for (const t of this.latchedTypes) this.typeUp(t);
+    for (const e of this.latchedExts) this.extUp(e);
+    this.latchedTypes.clear();
+    this.latchedExts.clear();
   }
 
   setMasterVolume(v: number): void {
@@ -416,6 +429,7 @@ export class AppController {
     this.quickSelect = null;
     this.heldCodes.clear();
     this.midiHeld.clear();
+    this.releaseAllLatches();
     this.engine.reset();
     this.coordinator.setSustain(false);
     this.coordinator.silence();
