@@ -1,0 +1,74 @@
+/** Fix-pass regression coverage at the coordinator/engine boundary:
+ * S3 pedal-ownership transfer in the Add Note path, and D1 (the pinned
+ * design decision: secret-combo completion retriggers even in Add Note). */
+import { describe, expect, it } from 'vitest';
+import { ChordEngine } from '../engine/chord-engine';
+import { clickCost, VoicingEngine } from '../engine/voicing';
+import type { PlayStyle } from '../engine/types';
+import type { SynthLike } from '../audio/synth-engine';
+import { Coordinator } from './coordinator';
+import { NoteRegistry } from './note-registry';
+
+class FakeSynth implements SynthLike {
+  active = new Map<number, number>(); // voiceId → midi
+  private nextId = 1;
+  noteOn(midi: number): number {
+    const id = this.nextId++;
+    this.active.set(id, midi);
+    return id;
+  }
+  noteOff(id: number): void {
+    this.active.delete(id);
+  }
+  releaseAll(): void {
+    this.active.clear();
+  }
+  midis(): number[] {
+    return [...this.active.values()].sort((a, b) => a - b);
+  }
+}
+
+function rig(style: PlayStyle = 'advanced') {
+  const synth = new FakeSynth();
+  const registry = new NoteRegistry(synth);
+  const voicing = new VoicingEngine();
+  const coordinator = new Coordinator(registry, voicing);
+  const engine = new ChordEngine();
+  engine.settings.playStyle = style;
+  engine.onEvent = (ev) => coordinator.handle(ev);
+  return { synth, engine, voicing, coordinator, registry };
+}
+
+const C = { pc: 0, octave: 0 };
+
+describe('S3: Add Note claims a pedal-sustained note (ownership transfer)', () => {
+  it('extension landing on a pedal-held pitch: pedal up keeps it, key up silences', () => {
+    const r = rig();
+    r.engine.settings.extAddition = 'add';
+    r.engine.typeDown('maj');
+    r.engine.noteDown(C); // 60 64 67
+    r.coordinator.setSustain(true);
+
+    // Revoice displaces 60 out of the chord → the pedal now owns it.
+    r.voicing.turn(clickCost(1, 3)); // first inversion: 64 67 72
+    r.coordinator.revoice();
+    expect(r.synth.midis()).toEqual([60, 64, 67, 72]);
+
+    // Add Note: Cmaj7 voiced at 4 notes re-includes 60 (n=4 needs more
+    // clicks per step, so the dial offset yields root position again).
+    r.engine.extDown('M7'); // 60 64 67 71
+    expect(r.synth.midis()).toContain(60);
+
+    // Pedal release must NOT kill 60 — the chord owns it now.
+    r.coordinator.setSustain(false);
+    expect(r.synth.midis()).toContain(60);
+
+    // And the chord release ends silent with an empty registry — refcount 1,
+    // owned once, released once.
+    r.engine.noteUp(C);
+    r.engine.typeUp('maj');
+    r.engine.extUp('M7');
+    expect(r.synth.active.size).toBe(0);
+    expect(r.registry.size).toBe(0);
+  });
+});

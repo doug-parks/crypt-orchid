@@ -37,7 +37,10 @@ export class Coordinator {
       }
       case 'add': {
         // Add Note (R-1.7): the sounding chord sustains untouched; only notes
-        // not already sounding are started.
+        // not already sounding are started. claim() transfers ownership of a
+        // pedal-sustained note into the chord (S3) — without it the note sits
+        // in BOTH sets with refcount 1 and dies on pedal release while the
+        // chord still holds it.
         this.lastChord = ev.chord;
         const target = this.voicing.voice(ev.chord);
         for (const midi of target) {
