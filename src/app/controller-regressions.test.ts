@@ -187,3 +187,42 @@ describe('B1: window blur mid-hold', () => {
     expect(synth.active.size).toBe(0);
   });
 });
+
+describe('B2: MIDI note-off carries note-on identity', () => {
+  it('octave shifted between note-on and note-off — the note still releases', () => {
+    const { ctl, synth } = makeRig();
+    ctl.midi.onNote?.('on', 60, 100); // middle C at octave 4
+    expect(synth.active.size).toBe(1);
+
+    ctl.shiftOctave(1); // the identity of the held note must not move
+    ctl.midi.onNote?.('off', 60, 0);
+
+    expect(synth.active.size).toBe(0);
+    expect(ctl.registry.size).toBe(0);
+    expect(ctl.engine.getHeldKeys()).toEqual([]); // no phantom heldKeys entry
+  });
+
+  it('MIDI chord with an octave shift mid-hold releases every note', () => {
+    const { ctl, synth } = makeRig();
+    ctl.midi.onNote?.('on', 60, 100);
+    ctl.midi.onNote?.('on', 64, 100);
+    ctl.shiftOctave(-1);
+    ctl.midi.onNote?.('on', 67, 100);
+    ctl.midi.onNote?.('off', 60, 0);
+    ctl.midi.onNote?.('off', 64, 0);
+    ctl.midi.onNote?.('off', 67, 0);
+    expect(synth.active.size).toBe(0);
+    expect(ctl.engine.getHeldKeys()).toEqual([]);
+  });
+
+  it('note-off without a matching note-on is ignored', () => {
+    const { ctl, synth } = makeRig();
+    ctl.midi.onNote?.('off', 60, 0);
+    expect(synth.active.size).toBe(0);
+    // Panic clears the identity map: the off after Esc is swallowed cleanly.
+    ctl.midi.onNote?.('on', 62, 100);
+    ctl.panic();
+    ctl.midi.onNote?.('off', 62, 0);
+    expect(synth.active.size).toBe(0);
+  });
+});

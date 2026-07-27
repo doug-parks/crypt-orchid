@@ -76,6 +76,10 @@ export class AppController {
   private keyIndex = 0;
   private quickSelect: { mode: Mode | null } | null = null;
   private heldCodes = new Set<string>();
+  /** NoteId issued per MIDI note number at note-on (B2). Note-off must replay
+   * exactly this identity — re-deriving it from the CURRENT octave would miss
+   * after an octave shift and leave the chord stuck forever. */
+  private midiHeld = new Map<number, NoteId>();
   private listeners = new Set<() => void>();
   private cachedSnapshot: Snapshot | null = null;
   /** Latch mode (R-1.8): pointer buttons toggle instead of holding. */
@@ -98,12 +102,19 @@ export class AppController {
     this.synth.onStateChange = () => this.notify();
     this.midi.onChange = () => this.notify();
     this.midi.onNote = (kind, midi, velocity) => {
-      const note: NoteId = {
-        pc: ((midi % 12) + 12) % 12,
-        octave: Math.floor(midi / 12) - (this.voicing.octave + 1),
-      };
-      if (kind === 'on') this.noteDown(note, this.velocitySense ? velocity : FIXED_VELOCITY);
-      else this.noteUp(note);
+      if (kind === 'on') {
+        const note: NoteId = {
+          pc: ((midi % 12) + 12) % 12,
+          octave: Math.floor(midi / 12) - (this.voicing.octave + 1),
+        };
+        this.midiHeld.set(midi, note);
+        this.noteDown(note, this.velocitySense ? velocity : FIXED_VELOCITY);
+      } else {
+        const note = this.midiHeld.get(midi);
+        if (!note) return; // off without a matching on (or cleared by panic)
+        this.midiHeld.delete(midi);
+        this.noteUp(note);
+      }
     };
     this.restore(loadSettings());
   }
@@ -395,6 +406,7 @@ export class AppController {
   panic(): void {
     this.quickSelect = null;
     this.heldCodes.clear();
+    this.midiHeld.clear();
     this.engine.reset();
     this.coordinator.setSustain(false);
     this.coordinator.silence();
