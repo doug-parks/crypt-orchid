@@ -256,22 +256,61 @@ describe('behavior rules', () => {
     r.coordinator.silence();
     for (const id of pending) expect(r.sink.kills).toContain(id);
     expect(r.arp.running).toBe(false);
-    expect(r.tickerActive()).toBe(false);
+    expect(r.arp.clock.running).toBe(false);
     const count = r.sink.ons.length;
     r.run(1);
     expect(r.sink.ons.length).toBe(count);
   });
 
-  it('mode switched to OFF mid-arp stops cleanly', () => {
+  it('MODE→OFF while the chord is held converts to a block chord (deliberate)', () => {
     const r = rig();
     r.engine.typeDown('maj');
     r.engine.noteDown(C, 100);
     r.run(0.3);
-    r.arp.setMode('off');
+    r.coordinator.setPerformMode('off');
     expect(r.arp.running).toBe(false);
+    // hardware-faithful: performance off = block chords — the held chord
+    // keeps sounding as a block instead of going silent
+    expect(r.registry.notes()).toEqual([60, 64, 67]);
     const count = r.sink.ons.length;
     r.run(1);
-    expect(r.sink.ons.length).toBe(count);
+    expect(r.sink.ons.length).toBe(count); // no scheduler activity in OFF
+    r.engine.noteUp(C);
+    expect(r.registry.size).toBe(0); // and it releases like any block chord
+  });
+
+  it('REGRESSION: dial turn after MODE→OFF re-voices the block — no blast from silence', () => {
+    const r = rig();
+    r.engine.typeDown('maj');
+    r.engine.noteDown(C, 100);
+    r.run(0.3);
+    r.coordinator.setPerformMode('off');
+    // Before the fix, chordNotes was empty while lastChord was set — the
+    // next revoice() started the full chord out of nowhere AND leaked it:
+    // no release path owned those notes. Now revoice is a legato re-voice
+    // of notes that are genuinely sounding.
+    r.voicing.turn(4);
+    r.coordinator.revoice();
+    expect(r.registry.notes()).toEqual([67, 72, 76]); // two inversion steps up
+    r.engine.noteUp(C);
+    expect(r.registry.size).toBe(0); // nothing stuck
+  });
+
+  it('MODE→OFF during pedal-held cycling (key released) just stops — nothing to convert', () => {
+    const r = rig();
+    r.coordinator.setSustain(true);
+    r.engine.typeDown('maj');
+    r.engine.noteDown(C, 100);
+    r.run(0.3);
+    r.engine.noteUp(C); // chord ended; pedal keeps the arp cycling
+    r.coordinator.setPerformMode('off');
+    expect(r.arp.running).toBe(false);
+    expect(r.registry.size).toBe(0); // silence, not a phantom block chord
+    r.voicing.turn(4);
+    r.coordinator.revoice(); // and a dial turn stays silent
+    expect(r.registry.size).toBe(0);
+    r.coordinator.setSustain(false); // pedal up afterwards: still clean
+    expect(r.registry.size).toBe(0);
   });
 
   it('soundingNotes() reports the cycling pool while the arp runs', () => {

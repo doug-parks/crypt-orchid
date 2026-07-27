@@ -9,6 +9,7 @@
  * pedal holds the arp CYCLING after key release, not individual notes. */
 import type { EngineChord, EngineEvent } from '../engine/types';
 import type { VoicingEngine } from '../engine/voicing';
+import type { PerformMode } from '../perform/arp';
 import type { ArpPlayer } from '../perform/arp-player';
 import type { NoteRegistry } from './note-registry';
 
@@ -125,6 +126,31 @@ export class Coordinator {
       }
     }
     this.chordNotes = targetSet;
+  }
+
+  /** Perform-mode changes MUST come through here, not the player directly:
+   * the coordinator owns the reconciliation. Switching to OFF while a chord
+   * is held is a DELIBERATE convert-to-block (hardware-faithful: performance
+   * off = block chords) — the held chord starts sounding as a block, which
+   * also keeps chordNotes consistent with lastChord so a later dial turn
+   * re-voices sounding notes instead of blasting a chord out of silence.
+   * A pedal-held arp (key already released) simply stops — there is no held
+   * chord to convert. */
+  setPerformMode(mode: PerformMode): void {
+    if (!this.arp) return;
+    const wasRunning = this.arp.running;
+    this.arp.setMode(mode); // 'off' stops the arp cleanly (releases sounding)
+    if (mode === 'off' && wasRunning) {
+      this.arpPedalHeld = false;
+      if (this.lastChord) {
+        const target = this.voicing.voice(this.lastChord);
+        for (const midi of target) {
+          this.claim(midi);
+          this.registry.on(midi, this.lastVelocity);
+        }
+        this.chordNotes = new Set(target);
+      }
+    }
   }
 
   setSustain(on: boolean): void {

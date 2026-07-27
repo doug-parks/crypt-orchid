@@ -163,10 +163,30 @@ export class AppController {
     this.synth.setToneOffset(s.toneOffset);
     this.velocitySense = s.velocitySense;
     this.arp.clock.setBpm(s.bpm);
-    this.arp.setMode(s.performMode);
+    this.coordinator.setPerformMode(s.performMode); // the ONE mode-change path
     this.arp.rate = s.arpRate;
     this.arp.direction = s.arpDirection;
     this.arp.setGate(s.arpGate);
+  }
+
+  private persistTimer: ReturnType<typeof setTimeout> | null = null;
+
+  /** Trailing-debounced persist for continuous controls (BPM steppers, gate
+   * drag) — a synchronous localStorage write per input event is churn. */
+  private schedulePersist(): void {
+    if (this.persistTimer !== null) clearTimeout(this.persistTimer);
+    this.persistTimer = setTimeout(() => {
+      this.persistTimer = null;
+      this.persist();
+    }, 300);
+  }
+
+  private flushPersist(): void {
+    if (this.persistTimer !== null) {
+      clearTimeout(this.persistTimer);
+      this.persistTimer = null;
+      this.persist();
+    }
   }
 
   private persist(): void {
@@ -224,6 +244,7 @@ export class AppController {
   }
 
   detach(target: Window): void {
+    this.arp.dispose(); // terminate the clock ticker; recreated lazily on next start
     target.removeEventListener('keydown', this.onKeyDown);
     target.removeEventListener('keyup', this.onKeyUp);
     target.removeEventListener('blur', this.onBlur);
@@ -243,12 +264,17 @@ export class AppController {
     if (document.hidden) this.panic();
   };
 
-  /** Focus lost mid-hold: keyups will never arrive, so run the full reset. */
+  /** Focus lost mid-hold: keyups will never arrive, so run the full reset.
+   * DELIBERATE (reviewed): this also stops a running arp. The alternative —
+   * letting the arp survive blur while releasing held keys — leaves an
+   * unattended tab making noise, which is worse than a stopped arp. */
   private onBlur = (): void => {
     this.panic();
   };
 
   private onUnload = (): void => {
+    this.flushPersist(); // a debounced BPM/gate tweak must not be lost
+    this.arp.dispose();
     this.coordinator.silence();
     this.synth.killAll();
   };
@@ -430,11 +456,13 @@ export class AppController {
   // ── performance modes (F-5.5 / F-5.6) ────────────────────────────────────
   setBpm(v: number): void {
     this.arp.clock.setBpm(v); // clamps 20–300; applies from the next step
-    this.persist();
+    this.schedulePersist();
     this.notify();
   }
   setPerformMode(m: PerformMode): void {
-    this.arp.setMode(m); // OFF stops the clock and releases arp notes cleanly
+    // Through the coordinator, which reconciles a held chord (convert-to-
+    // block on OFF) — never the player directly.
+    this.coordinator.setPerformMode(m);
     this.persist();
     this.notify();
   }
@@ -450,7 +478,7 @@ export class AppController {
   }
   setArpGate(percent: number): void {
     this.arp.setGate(percent);
-    this.persist();
+    this.schedulePersist();
     this.notify();
   }
   setLatch(on: boolean): void {
