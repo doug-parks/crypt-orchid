@@ -18,8 +18,8 @@ import {
 import { PRESETS, type Preset, type SharedAssets, type Voice } from './presets';
 
 export interface SynthLike {
-  noteOn(midi: number, velocity: number): number;
-  noteOff(id: number): void;
+  noteOn(midi: number, velocity: number, when?: number): number;
+  noteOff(id: number, when?: number): void;
   releaseAll(): void;
   /** Invoked when a voice is stolen (killed to make room) during noteOn, so
    * the caller can evict its bookkeeping for the silenced voice (N1). */
@@ -32,6 +32,10 @@ interface ActiveVoice {
   id: number;
   voice: Voice;
   startedAt: number;
+  /** Set when a FUTURE release is scheduled (arp gate). The entry stays in
+   * `active` until this passes so killAll()/kill() can still silence it —
+   * a voice waiting on a scheduled off sounds at full level until then. */
+  offAt?: number;
 }
 
 export const midiToFreq = (midi: number): number => 440 * 2 ** ((midi - 69) / 12);
@@ -134,7 +138,18 @@ export class SynthEngine implements SynthLike {
     return this.ctx.state === 'suspended';
   }
 
-  noteOn(midi: number, velocity: number): number {
+  /** Start a note, optionally at a future time (lookahead scheduling). */
+  noteOn(midi: number, velocity: number, when = this.ctx.currentTime): number {
+    // Entries whose scheduled off has passed are release tails now, not
+    // active voices — sweep them (in place, no allocation) before counting.
+    const now = this.ctx.currentTime;
+    let w = 0;
+    for (let r = 0; r < this.active.length; r++) {
+      const e = this.active[r];
+      if (e.offAt !== undefined && e.offAt <= now) continue;
+      this.active[w++] = e;
+    }
+    this.active.length = w;
     // Voice stealing: oldest first (R-4.2), killed with an anti-click fade.
     // The stolen id is reported so the registry can drop its entry (N1) —
     // otherwise NOTES SOUNDING keeps listing silent pitches.
@@ -152,16 +167,30 @@ export class SynthEngine implements SynthLike {
       midiToFreq(midi),
       velocity,
       this.shared,
+      when,
     );
-    this.active.push({ id, voice, startedAt: this.ctx.currentTime });
+    this.active.push({ id, voice, startedAt: when });
     return id;
   }
 
-  noteOff(id: number): void {
+  /** Release a note, optionally at a future time. A future off keeps the
+   * entry active (and killable) until its time passes. */
+  noteOff(id: number, when = this.ctx.currentTime): void {
+    const idx = this.active.findIndex((v) => v.id === id);
+    if (idx === -1) return;
+    const entry = this.active[idx];
+    entry.voice.release(when);
+    if (when <= this.ctx.currentTime) this.active.splice(idx, 1);
+    else entry.offAt = when;
+  }
+
+  /** Immediate hard stop of ONE voice — cancels a scheduled-but-unsounded
+   * arp note silently, or cuts a sounding one with the anti-click fade. */
+  kill(id: number): void {
     const idx = this.active.findIndex((v) => v.id === id);
     if (idx === -1) return;
     const [entry] = this.active.splice(idx, 1);
-    entry.voice.release();
+    entry.voice.kill();
   }
 
   releaseAll(): void {
