@@ -1,36 +1,69 @@
-/** AppController — wires input sources → ChordEngine → VoicingEngine →
- * Coordinator → SynthEngine, and exposes an immutable snapshot for the UI. */
+/** AppController — wires input sources (computer keyboard / pointer / MIDI)
+ * → ChordEngine → VoicingEngine → Coordinator → SynthEngine, persists
+ * settings, and exposes an immutable snapshot for the UI. */
 import { SynthEngine } from '../audio/synth-engine';
 import { ChordEngine } from '../engine/chord-engine';
 import { VoicingEngine } from '../engine/voicing';
 import { allKeys, keyName, midiName, pcOf } from '../engine/notes';
-import type { EngineChord, ExtId, Mode, NoteId, TypeId } from '../engine/types';
+import type {
+  EngineChord,
+  ExtAddition,
+  ExtId,
+  Mode,
+  NoteId,
+  PlayStyle,
+  SecretSetting,
+  TypeId,
+} from '../engine/types';
 import { Coordinator } from './coordinator';
 import { NoteRegistry } from './note-registry';
 import { actionForCode } from './keyboard-map';
+import { MidiInput, type MidiDevice } from './midi';
+import {
+  DEFAULT_SETTINGS,
+  clearSettings,
+  loadSettings,
+  saveSettings,
+  type PersistedSettings,
+} from './persistence';
 
 export interface Snapshot {
   chord: EngineChord | null;
   soundingNames: string[];
-  soundingMidis: number[];
+  soundingPcs: number[];
   preset: string;
   presetIndex: number;
   octave: number;
   keyIndex: number;
   keyLabel: string;
   keyMode: boolean;
-  playStyle: string;
+  playStyle: PlayStyle;
+  extAddition: ExtAddition;
+  secrets: SecretSetting;
   heldTypes: TypeId[];
   heldExts: ExtId[];
   heldNoteIndices: number[];
+  latchedTypes: TypeId[];
+  latchedExts: ExtId[];
   sustain: boolean;
   awake: boolean;
   voicingClicks: number;
   voicingMode: string;
+  splitPc: number;
   quickKeySelect: boolean;
+  latch: boolean;
+  velocitySense: boolean;
+  masterVolume: number;
+  reverbOffset: number;
+  toneOffset: number;
+  midiSupported: boolean;
+  midiEnabled: boolean;
+  midiError: string | null;
+  midiDevices: MidiDevice[];
 }
 
 const KEYS = allKeys();
+const FIXED_VELOCITY = 100; // R-5.6
 
 export class AppController {
   readonly synth: SynthEngine;
@@ -38,12 +71,18 @@ export class AppController {
   readonly engine: ChordEngine;
   readonly voicing: VoicingEngine;
   readonly coordinator: Coordinator;
+  readonly midi: MidiInput;
 
-  private keyIndex = 0; // index into KEYS
+  private keyIndex = 0;
   private quickSelect: { mode: Mode | null } | null = null;
   private heldCodes = new Set<string>();
   private listeners = new Set<() => void>();
   private cachedSnapshot: Snapshot | null = null;
+  /** Latch mode (R-1.8): pointer buttons toggle instead of holding. */
+  private latch = true;
+  private latchedTypes = new Set<TypeId>();
+  private latchedExts = new Set<ExtId>();
+  private velocitySense = true;
 
   constructor() {
     this.synth = new SynthEngine();
@@ -51,13 +90,69 @@ export class AppController {
     this.engine = new ChordEngine();
     this.voicing = new VoicingEngine();
     this.coordinator = new Coordinator(this.registry, this.voicing);
+    this.midi = new MidiInput();
     this.engine.onEvent = (ev) => {
       this.coordinator.handle(ev);
       this.notify();
     };
     this.synth.onStateChange = () => this.notify();
+    this.midi.onChange = () => this.notify();
+    this.midi.onNote = (kind, midi, velocity) => {
+      const note: NoteId = {
+        pc: ((midi % 12) + 12) % 12,
+        octave: Math.floor(midi / 12) - (this.voicing.octave + 1),
+      };
+      if (kind === 'on') this.noteDown(note, this.velocitySense ? velocity : FIXED_VELOCITY);
+      else this.noteUp(note);
+    };
+    this.restore(loadSettings());
   }
 
+  // ── persistence (§6.7) ───────────────────────────────────────────────────
+  private restore(s: PersistedSettings): void {
+    this.engine.settings.playStyle = s.playStyle;
+    this.engine.settings.extAddition = s.extAddition;
+    this.engine.settings.secrets = s.secrets;
+    this.engine.settings.keyMode = s.keyMode;
+    this.keyIndex = ((s.keyIndex % KEYS.length) + KEYS.length) % KEYS.length;
+    this.engine.settings.key = KEYS[this.keyIndex];
+    this.voicing.mode = s.voicingMode;
+    this.synth.setPreset(s.preset);
+    this.synth.setMasterVolume(s.masterVolume);
+    this.synth.setReverbOffset(s.reverbOffset);
+    this.synth.setToneOffset(s.toneOffset);
+    this.velocitySense = s.velocitySense;
+  }
+
+  private persist(): void {
+    saveSettings({
+      preset: this.synth.presetIndex,
+      playStyle: this.engine.settings.playStyle,
+      extAddition: this.engine.settings.extAddition,
+      secrets: this.engine.settings.secrets,
+      keyIndex: this.keyIndex,
+      keyMode: this.engine.settings.keyMode,
+      voicingMode: this.voicing.mode,
+      masterVolume: this.synth.getMasterVolume(),
+      reverbOffset: this.synth.getReverbOffset(),
+      toneOffset: this.synth.getToneOffset(),
+      velocitySense: this.velocitySense,
+    });
+  }
+
+  resetToDefaults(): void {
+    clearSettings();
+    this.panic();
+    this.latchedTypes.clear();
+    this.latchedExts.clear();
+    this.latch = true;
+    this.voicing.reset();
+    this.voicing.setOctave(4);
+    this.restore({ ...DEFAULT_SETTINGS });
+    this.notify();
+  }
+
+  // ── lifecycle ────────────────────────────────────────────────────────────
   attach(target: Window): void {
     target.addEventListener('keydown', this.onKeyDown);
     target.addEventListener('keyup', this.onKeyUp);
@@ -87,8 +182,8 @@ export class AppController {
     this.synth.killAll();
   };
 
-  // ── semantic actions (shared by keyboard / pointer / MIDI) ───────────────
-  noteDown(note: NoteId, velocity = 100): void {
+  // ── semantic actions (shared by keyboard / pointer / MIDI, R-5.5) ────────
+  noteDown(note: NoteId, velocity = FIXED_VELOCITY): void {
     this.synth.resume();
     if (this.quickSelect) {
       // Quick Key Select (R-2.6): type button chose the mode, note key the tonic.
@@ -98,6 +193,7 @@ export class AppController {
         this.keyIndex = idx;
         this.engine.settings.key = KEYS[idx];
         this.engine.settings.keyMode = true;
+        this.persist();
       }
       this.quickSelect = null;
       this.notify();
@@ -134,6 +230,39 @@ export class AppController {
     this.notify();
   }
 
+  /** Pointer press on a type button: latch toggles, momentary holds (R-1.8). */
+  pointerType(t: TypeId, phase: 'down' | 'up'): void {
+    if (!this.latch) {
+      if (phase === 'down') this.typeDown(t);
+      else this.typeUp(t);
+      return;
+    }
+    if (phase !== 'down') return;
+    if (this.latchedTypes.has(t)) {
+      this.latchedTypes.delete(t);
+      this.typeUp(t);
+    } else {
+      this.latchedTypes.add(t);
+      this.typeDown(t);
+    }
+  }
+
+  pointerExt(e: ExtId, phase: 'down' | 'up'): void {
+    if (!this.latch) {
+      if (phase === 'down') this.extDown(e);
+      else this.extUp(e);
+      return;
+    }
+    if (phase !== 'down') return;
+    if (this.latchedExts.has(e)) {
+      this.latchedExts.delete(e);
+      this.extUp(e);
+    } else {
+      this.latchedExts.add(e);
+      this.extDown(e);
+    }
+  }
+
   turnDial(delta: number): void {
     this.voicing.turn(delta);
     this.coordinator.revoice();
@@ -147,6 +276,7 @@ export class AppController {
   toggleVoicingMode(): void {
     this.voicing.toggleMode();
     this.coordinator.revoice();
+    this.persist();
     this.notify();
   }
   shiftOctave(delta: number): void {
@@ -161,23 +291,22 @@ export class AppController {
   }
 
   cycleKey(delta: number): void {
-    this.keyIndex = (this.keyIndex + delta + KEYS.length) % KEYS.length;
-    this.engine.settings.key = KEYS[this.keyIndex];
-    this.notify();
+    this.setKeyIndex(this.keyIndex + delta);
   }
 
   setKeyIndex(index: number): void {
     this.keyIndex = ((index % KEYS.length) + KEYS.length) % KEYS.length;
     this.engine.settings.key = KEYS[this.keyIndex];
+    this.persist();
     this.notify();
   }
 
   toggleKeyMode(): void {
     this.engine.settings.keyMode = !this.engine.settings.keyMode;
+    this.persist();
     this.notify();
   }
 
-  /** Long-press on the key control arms Quick Key Select (R-2.6). */
   armQuickKeySelect(): void {
     this.quickSelect = { mode: null };
     this.notify();
@@ -192,6 +321,60 @@ export class AppController {
   setPreset(index: number): void {
     this.coordinator.silence(); // guaranteed release on preset change (T-6)
     this.synth.setPreset(index);
+    this.persist();
+    this.notify();
+  }
+
+  setPlayStyle(style: PlayStyle): void {
+    this.engine.settings.playStyle = style;
+    this.persist();
+    this.notify();
+  }
+  setExtAddition(mode: ExtAddition): void {
+    this.engine.settings.extAddition = mode;
+    this.persist();
+    this.notify();
+  }
+  setSecrets(setting: SecretSetting): void {
+    this.engine.settings.secrets = setting;
+    this.persist();
+    this.notify();
+  }
+  setVelocitySense(on: boolean): void {
+    this.velocitySense = on;
+    this.persist();
+    this.notify();
+  }
+  setLatch(on: boolean): void {
+    this.latch = on;
+    if (!on) {
+      // Releasing latch releases everything it was holding.
+      for (const t of this.latchedTypes) this.typeUp(t);
+      for (const e of this.latchedExts) this.extUp(e);
+      this.latchedTypes.clear();
+      this.latchedExts.clear();
+    }
+    this.notify();
+  }
+
+  setMasterVolume(v: number): void {
+    this.synth.setMasterVolume(v);
+    this.persist();
+    this.notify();
+  }
+  setReverbOffset(v: number): void {
+    this.synth.setReverbOffset(v);
+    this.persist();
+    this.notify();
+  }
+  setToneOffset(v: number): void {
+    this.synth.setToneOffset(v);
+    this.persist();
+    this.notify();
+  }
+
+  async enableMidi(): Promise<void> {
+    await this.midi.enable();
     this.notify();
   }
 
@@ -278,7 +461,7 @@ export class AppController {
     return () => this.listeners.delete(fn);
   };
 
-  protected notify(): void {
+  private notify(): void {
     this.cachedSnapshot = null;
     for (const fn of this.listeners) fn();
   }
@@ -289,7 +472,7 @@ export class AppController {
     this.cachedSnapshot = {
       chord: this.engine.getCurrent(),
       soundingNames: midis.map(midiName),
-      soundingMidis: midis,
+      soundingPcs: [...new Set(midis.map((m) => ((m % 12) + 12) % 12))],
       preset: this.synth.presetName,
       presetIndex: this.synth.presetIndex,
       octave: this.voicing.octave,
@@ -297,14 +480,28 @@ export class AppController {
       keyLabel: keyName(KEYS[this.keyIndex]),
       keyMode: this.engine.settings.keyMode,
       playStyle: this.engine.settings.playStyle,
+      extAddition: this.engine.settings.extAddition,
+      secrets: this.engine.settings.secrets,
       heldTypes: this.engine.getHeldTypes(),
       heldExts: this.engine.getHeldExts(),
       heldNoteIndices: this.engine.getHeldKeys().map((k) => k.octave * 12 + k.pc),
+      latchedTypes: [...this.latchedTypes],
+      latchedExts: [...this.latchedExts],
       sustain: this.coordinator.sustainActive,
       awake: this.synth.running,
       voicingClicks: this.voicing.getClicks(),
       voicingMode: this.voicing.mode,
+      splitPc: this.voicing.splitPc,
       quickKeySelect: this.quickSelect !== null,
+      latch: this.latch,
+      velocitySense: this.velocitySense,
+      masterVolume: this.synth.getMasterVolume(),
+      reverbOffset: this.synth.getReverbOffset(),
+      toneOffset: this.synth.getToneOffset(),
+      midiSupported: this.midi.supported,
+      midiEnabled: this.midi.enabled,
+      midiError: this.midi.lastError,
+      midiDevices: this.midi.devices(),
     };
     return this.cachedSnapshot;
   };
