@@ -458,6 +458,10 @@ export class AppController {
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     const el = document.activeElement;
     if (el && /^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName)) return;
+    // S6: Space on a focused button is the button's activation key — let it
+    // through (no preventDefault, no sustain). Note keys still play while a
+    // button has focus; only Space collides with button semantics.
+    if (e.code === 'Space' && el && el.tagName === 'BUTTON') return;
     const action = actionForCode(e.code);
     if (!action) return;
     e.preventDefault();

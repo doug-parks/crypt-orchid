@@ -262,6 +262,41 @@ describe('B4: resetToDefaults releases latched buttons through the engine', () =
   });
 });
 
+describe('S6: Space yields to a focused button', () => {
+  it('sustain does not engage while a button has focus', () => {
+    const { ctl, win } = makeRig();
+    (document as unknown as { activeElement: unknown }).activeElement = {
+      tagName: 'BUTTON',
+    };
+    const e = keyEvent('Space');
+    let prevented = false;
+    (e as unknown as { preventDefault: () => void }).preventDefault = () => {
+      prevented = true;
+    };
+    win.dispatch('keydown', e);
+    expect(ctl.getSnapshot().sustain).toBe(false);
+    expect(prevented).toBe(false); // the button gets its activation
+
+    // With focus back on the body, Space is the pedal again.
+    (document as unknown as { activeElement: unknown }).activeElement = null;
+    win.dispatch('keydown', keyEvent('Space'));
+    expect(ctl.getSnapshot().sustain).toBe(true);
+    win.dispatch('keyup', keyEvent('Space'));
+    expect(ctl.getSnapshot().sustain).toBe(false);
+  });
+
+  it('note keys still play while a button has focus', () => {
+    const { win, synth } = makeRig();
+    (document as unknown as { activeElement: unknown }).activeElement = {
+      tagName: 'BUTTON',
+    };
+    win.dispatch('keydown', keyEvent('KeyA'));
+    expect(synth.active.size).toBe(1);
+    win.dispatch('keyup', keyEvent('KeyA'));
+    expect(synth.active.size).toBe(0);
+  });
+});
+
 describe('S4: AudioContext statechange reconciles the model', () => {
   it('context dropping out of running (Siri/call) silences model and registry', () => {
     const { ctl, win, synth } = makeRig();
