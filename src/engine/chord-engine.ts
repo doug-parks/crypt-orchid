@@ -114,6 +114,13 @@ export class ChordEngine {
     if (!this.current) return; // extension alone: no-op (R-1.4)
     if (this.current.quality.id === 'note') return; // R-1.4
     // A new extension can complete a secret combo (e.g. Dim held + 6 → dim7).
+    // DESIGN DECISION (D1): completing a combo is a QUALITY change and does a
+    // full retrigger even in Add Note mode. Add Note (R-1.7) is scoped to
+    // extension additions that preserve the quality; a quality change is the
+    // same musical event as pressing a different type button, which always
+    // retriggers. Special-casing superset combos (dim → dim7) would also be
+    // inconsistent: not every combo is a superset (maj + sus → sus2 REMOVES
+    // the major third), so "add only the new tones" is not well-defined.
     const resolved = this.resolveQuality(this.current.root);
     if (resolved.quality.id !== this.current.quality.id) {
       this.trigger(this.current.root, this.current.velocity);

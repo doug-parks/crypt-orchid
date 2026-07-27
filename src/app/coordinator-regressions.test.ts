@@ -66,6 +66,37 @@ class StealingSynth implements SynthLike {
   }
 }
 
+describe('D1 (pinned decision): secret-combo completion retriggers even in Add Note', () => {
+  it('Dim sounding + 6 → dim7 replaces every voice; a plain extension adds', () => {
+    const r = rig();
+    r.engine.settings.extAddition = 'add';
+    r.engine.typeDown('dim');
+    r.engine.noteDown(C); // dim triad: 60 63 66
+    expect(r.synth.midis()).toEqual([60, 63, 66]);
+    const before = new Set(r.synth.active.keys());
+
+    // Completing the secret combo is a QUALITY change (dim → dim7): full
+    // retrigger by design, even though Add Note mode is active. See the
+    // design-decision comment in chord-engine.ts extDown.
+    r.engine.extDown('6');
+    expect(r.synth.midis()).toEqual([60, 63, 66, 69]); // dim7
+    for (const id of before) expect(r.synth.active.has(id)).toBe(false);
+
+    // Contrast: a quality-preserving extension in Add Note mode keeps the
+    // sounding voices and only starts the new tone.
+    const afterCombo = new Set(r.synth.active.keys());
+    r.engine.extDown('9');
+    for (const id of afterCombo) expect(r.synth.active.has(id)).toBe(true);
+
+    r.engine.noteUp(C);
+    r.engine.typeUp('dim');
+    r.engine.extUp('6');
+    r.engine.extUp('9');
+    expect(r.synth.active.size).toBe(0);
+    expect(r.registry.size).toBe(0);
+  });
+});
+
 describe('N1: voice stealing evicts the stolen registry entry', () => {
   it('NOTES SOUNDING never lists a pitch whose voice was stolen', () => {
     const synth = new StealingSynth(2);
