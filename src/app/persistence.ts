@@ -1,6 +1,16 @@
 /** LocalStorage persistence (§6.7). The voicing dial offset is deliberately
  * NOT persisted — it resets to root position each session (R-7.2). */
 import type { ExtAddition, PlayStyle, SecretSetting, VoicingMode } from '../engine/types';
+import {
+  ARP_DIRECTIONS,
+  ARP_RATES,
+  PERFORM_MODES,
+  type ArpDirection,
+  type ArpRate,
+  type PerformMode,
+} from '../perform/arp';
+import { BPM_DEFAULT, BPM_MAX, BPM_MIN } from '../perform/clock';
+import { GATE_DEFAULT, GATE_MAX, GATE_MIN } from '../perform/arp-player';
 
 export interface PersistedSettings {
   preset: number;
@@ -14,6 +24,11 @@ export interface PersistedSettings {
   reverbOffset: number;
   toneOffset: number;
   velocitySense: boolean;
+  bpm: number;
+  performMode: PerformMode;
+  arpRate: ArpRate;
+  arpDirection: ArpDirection;
+  arpGate: number;
 }
 
 export const DEFAULT_SETTINGS: PersistedSettings = {
@@ -28,6 +43,11 @@ export const DEFAULT_SETTINGS: PersistedSettings = {
   reverbOffset: 0,
   toneOffset: 0,
   velocitySense: true,
+  bpm: BPM_DEFAULT,
+  performMode: 'off',
+  arpRate: '1/8', // F-5.5 defaults
+  arpDirection: 'up',
+  arpGate: GATE_DEFAULT,
 };
 
 const STORAGE_KEY = 'crypt-orchid:settings:v1';
@@ -66,6 +86,12 @@ function bool(value: unknown, fallback: boolean): boolean {
   return typeof value === 'boolean' ? value : fallback;
 }
 
+/** Clamped whole number (bpm, gate) — corrupt values fall back, valid ones
+ * clamp into range like the setters they mirror. */
+function clampedInt(value: unknown, fallback: number, min: number, max: number): number {
+  return Math.round(clamped(value, fallback, min, max));
+}
+
 export function loadSettings(): PersistedSettings {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
@@ -88,6 +114,11 @@ export function loadSettings(): PersistedSettings {
       reverbOffset: clamped(o.reverbOffset, d.reverbOffset, -1, 1),
       toneOffset: clamped(o.toneOffset, d.toneOffset, -1, 1),
       velocitySense: bool(o.velocitySense, d.velocitySense),
+      bpm: clampedInt(o.bpm, d.bpm, BPM_MIN, BPM_MAX),
+      performMode: oneOf(o.performMode, PERFORM_MODES, d.performMode),
+      arpRate: oneOf(o.arpRate, ARP_RATES, d.arpRate),
+      arpDirection: oneOf(o.arpDirection, ARP_DIRECTIONS, d.arpDirection),
+      arpGate: clampedInt(o.arpGate, d.arpGate, GATE_MIN, GATE_MAX),
     };
   } catch {
     return { ...DEFAULT_SETTINGS };

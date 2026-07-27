@@ -53,6 +53,11 @@ describe('persistence round-trip (R-7.1 / R-7.2)', () => {
       reverbOffset: -0.3,
       toneOffset: 0.25,
       velocitySense: false,
+      bpm: 96,
+      performMode: 'arp2oct',
+      arpRate: '1/16T',
+      arpDirection: 'updown',
+      arpGate: 42,
     };
     saveSettings(s);
     expect(loadSettings()).toEqual(s);

@@ -15,6 +15,8 @@ import type {
   SecretSetting,
   TypeId,
 } from '../engine/types';
+import type { ArpDirection, ArpRate, PerformMode } from '../perform/arp';
+import { ArpPlayer, type ArpSink } from '../perform/arp-player';
 import { Coordinator } from './coordinator';
 import { NoteRegistry } from './note-registry';
 import { actionForCode } from './keyboard-map';
@@ -60,6 +62,11 @@ export interface Snapshot {
   midiEnabled: boolean;
   midiError: string | null;
   midiDevices: MidiDevice[];
+  bpm: number;
+  performMode: PerformMode;
+  arpRate: ArpRate;
+  arpDirection: ArpDirection;
+  arpGate: number;
 }
 
 const KEYS = allKeys();
@@ -70,6 +77,7 @@ export class AppController {
   readonly registry: NoteRegistry;
   readonly engine: ChordEngine;
   readonly voicing: VoicingEngine;
+  readonly arp: ArpPlayer;
   readonly coordinator: Coordinator;
   readonly midi: MidiInput;
 
@@ -93,7 +101,17 @@ export class AppController {
     this.registry = new NoteRegistry(this.synth);
     this.engine = new ChordEngine();
     this.voicing = new VoicingEngine();
-    this.coordinator = new Coordinator(this.registry, this.voicing);
+    // The arp talks to the synth through the scheduling-capable sink — it
+    // bypasses the refcounted registry because its notes are transient
+    // (on, off) pairs committed together, tracked in the player itself.
+    const sink: ArpSink = {
+      now: () => this.synth.ctx.currentTime,
+      noteOn: (midi, velocity, when) => this.synth.noteOn(midi, velocity, when),
+      noteOff: (id, when) => this.synth.noteOff(id, when),
+      kill: (id) => this.synth.kill(id),
+    };
+    this.arp = new ArpPlayer(sink);
+    this.coordinator = new Coordinator(this.registry, this.voicing, this.arp);
     this.midi = new MidiInput();
     this.engine.onEvent = (ev) => {
       this.coordinator.handle(ev);
@@ -144,6 +162,11 @@ export class AppController {
     this.synth.setReverbOffset(s.reverbOffset);
     this.synth.setToneOffset(s.toneOffset);
     this.velocitySense = s.velocitySense;
+    this.arp.clock.setBpm(s.bpm);
+    this.arp.setMode(s.performMode);
+    this.arp.rate = s.arpRate;
+    this.arp.direction = s.arpDirection;
+    this.arp.setGate(s.arpGate);
   }
 
   private persist(): void {
@@ -159,6 +182,11 @@ export class AppController {
       reverbOffset: this.synth.getReverbOffset(),
       toneOffset: this.synth.getToneOffset(),
       velocitySense: this.velocitySense,
+      bpm: this.arp.clock.bpm,
+      performMode: this.arp.mode,
+      arpRate: this.arp.rate,
+      arpDirection: this.arp.direction,
+      arpGate: this.arp.gate,
     });
   }
 
@@ -398,6 +426,33 @@ export class AppController {
     this.persist();
     this.notify();
   }
+
+  // ── performance modes (F-5.5 / F-5.6) ────────────────────────────────────
+  setBpm(v: number): void {
+    this.arp.clock.setBpm(v); // clamps 20–300; applies from the next step
+    this.persist();
+    this.notify();
+  }
+  setPerformMode(m: PerformMode): void {
+    this.arp.setMode(m); // OFF stops the clock and releases arp notes cleanly
+    this.persist();
+    this.notify();
+  }
+  setArpRate(r: ArpRate): void {
+    this.arp.rate = r;
+    this.persist();
+    this.notify();
+  }
+  setArpDirection(d: ArpDirection): void {
+    this.arp.direction = d;
+    this.persist();
+    this.notify();
+  }
+  setArpGate(percent: number): void {
+    this.arp.setGate(percent);
+    this.persist();
+    this.notify();
+  }
   setLatch(on: boolean): void {
     this.latch = on;
     if (!on) this.releaseAllLatches();
@@ -572,6 +627,11 @@ export class AppController {
       midiEnabled: this.midi.enabled,
       midiError: this.midi.lastError,
       midiDevices: this.midi.devices(),
+      bpm: this.arp.clock.bpm,
+      performMode: this.arp.mode,
+      arpRate: this.arp.rate,
+      arpDirection: this.arp.direction,
+      arpGate: this.arp.gate,
     };
     return this.cachedSnapshot;
   };

@@ -103,4 +103,35 @@ describe('S2: per-field validation on read', () => {
     expect(s.keyIndex).toBe(999); // controller normalizes: 999 % 24
     expect(s.preset).toBe(-3); // synth wraps modulo PRESETS.length
   });
+
+  it('perform enums (§6.7 pattern): junk falls back per-field, valid values survive', () => {
+    store.setItem(
+      KEY,
+      JSON.stringify({ performMode: 'strum', arpRate: '1/64', arpDirection: 'updown' }),
+    );
+    const s = loadSettings();
+    expect(s.performMode).toBe(DEFAULT_SETTINGS.performMode); // 'off'
+    expect(s.arpRate).toBe(DEFAULT_SETTINGS.arpRate); // '1/8'
+    expect(s.arpDirection).toBe('updown'); // valid — survives its neighbors
+  });
+
+  it('bpm clamps to 20–300 and rounds; wrong types fall back to 120', () => {
+    store.setItem(KEY, JSON.stringify({ bpm: 5000 }));
+    expect(loadSettings().bpm).toBe(300);
+    store.setItem(KEY, JSON.stringify({ bpm: 3 }));
+    expect(loadSettings().bpm).toBe(20);
+    store.setItem(KEY, JSON.stringify({ bpm: 132.7 }));
+    expect(loadSettings().bpm).toBe(133);
+    store.setItem(KEY, JSON.stringify({ bpm: 'fast' }));
+    expect(loadSettings().bpm).toBe(DEFAULT_SETTINGS.bpm);
+  });
+
+  it('gate clamps to 10–95; wrong types fall back to 60', () => {
+    store.setItem(KEY, JSON.stringify({ arpGate: 200 }));
+    expect(loadSettings().arpGate).toBe(95);
+    store.setItem(KEY, JSON.stringify({ arpGate: 2 }));
+    expect(loadSettings().arpGate).toBe(10);
+    store.setItem(KEY, JSON.stringify({ arpGate: null }));
+    expect(loadSettings().arpGate).toBe(DEFAULT_SETTINGS.arpGate);
+  });
 });
