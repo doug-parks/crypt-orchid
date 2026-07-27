@@ -145,6 +145,17 @@ export class ChordEngine {
     if (this.current) this.stop();
   }
 
+  /** Full reset (B1): silence AND forget all held state. Used by the
+   * controller's panic/blur path, which also clears its own heldCodes — the
+   * matching keyups will be swallowed there, so any stale held entries kept
+   * here would later become phantom fallback triggers on unrelated releases. */
+  reset(): void {
+    this.heldKeys = [];
+    this.heldTypes = [];
+    this.heldExts = [];
+    if (this.current) this.stop();
+  }
+
   // ── state for the UI ─────────────────────────────────────────────────────
   getCurrent(): EngineChord | null {
     return this.current?.chord ?? null;

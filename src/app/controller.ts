@@ -156,6 +156,10 @@ export class AppController {
   attach(target: Window): void {
     target.addEventListener('keydown', this.onKeyDown);
     target.addEventListener('keyup', this.onKeyUp);
+    // B1: macOS delivers no keyup for character keys while ⌘ is held (hold A,
+    // ⌘Tab away → the chord rings forever and the key goes dead in heldCodes).
+    // visibilitychange does NOT fire on same-window focus loss — blur does.
+    target.addEventListener('blur', this.onBlur);
     document.addEventListener('visibilitychange', this.onVisibility);
     target.addEventListener('beforeunload', this.onUnload);
     target.addEventListener('pointerdown', this.wake, { capture: true });
@@ -164,6 +168,7 @@ export class AppController {
   detach(target: Window): void {
     target.removeEventListener('keydown', this.onKeyDown);
     target.removeEventListener('keyup', this.onKeyUp);
+    target.removeEventListener('blur', this.onBlur);
     document.removeEventListener('visibilitychange', this.onVisibility);
     target.removeEventListener('beforeunload', this.onUnload);
     target.removeEventListener('pointerdown', this.wake, { capture: true });
@@ -175,6 +180,11 @@ export class AppController {
 
   private onVisibility = (): void => {
     if (document.hidden) this.panic();
+  };
+
+  /** Focus lost mid-hold: keyups will never arrive, so run the full reset. */
+  private onBlur = (): void => {
+    this.panic();
   };
 
   private onUnload = (): void => {
@@ -378,9 +388,15 @@ export class AppController {
     this.notify();
   }
 
+  /** True reset (B1): Esc / blur / hidden. Clears heldCodes — the matching
+   * keyups are deliberately swallowed afterwards — so the engine's held state
+   * and the sustain pedal must be reset with it, or stale entries become
+   * phantom fallback triggers and a stuck pedal. */
   panic(): void {
     this.quickSelect = null;
-    this.engine.allOff();
+    this.heldCodes.clear();
+    this.engine.reset();
+    this.coordinator.setSustain(false);
     this.coordinator.silence();
     this.synth.killAll();
     this.notify();
