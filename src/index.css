@@ -38,9 +38,20 @@ button {
   letter-spacing: 0.06em;
   min-height: 44px; /* R-6.6 hit targets */
   min-width: 44px;
-  touch-action: none;
+  /* S1: manipulation (no dbl-tap zoom) but still scrollable — a global
+     touch-action:none made the settings panel unscrollable on iPad, since
+     the panel is nearly all buttons. Instrument surfaces opt into none. */
+  touch-action: manipulation;
   user-select: none;
   -webkit-user-select: none;
+}
+
+/* Playing surfaces own their gestures entirely: keys, pads, and the dial
+   must never hand a touch to the scroller mid-note. */
+.key,
+.pad,
+.dial {
+  touch-action: none;
 }
 
 button:focus-visible,
