@@ -16,6 +16,7 @@ import {
   type WowFlutterUnit,
 } from './fx';
 import { PRESETS, type Preset, type SharedAssets, type Voice } from './presets';
+import { VoiceLedger } from './voice-ledger';
 
 export interface SynthLike {
   noteOn(midi: number, velocity: number, when?: number): number;
@@ -27,16 +28,6 @@ export interface SynthLike {
 }
 
 const MAX_VOICES = 16; // R-4.2
-
-interface ActiveVoice {
-  id: number;
-  voice: Voice;
-  startedAt: number;
-  /** Set when a FUTURE release is scheduled (arp gate). The entry stays in
-   * `active` until this passes so killAll()/kill() can still silence it —
-   * a voice waiting on a scheduled off sounds at full level until then. */
-  offAt?: number;
-}
 
 export const midiToFreq = (midi: number): number => 440 * 2 ** ((midi - 69) / 12);
 
@@ -52,7 +43,10 @@ export class SynthEngine implements SynthLike {
   private masterGain: GainNode;
   private voiceBus: GainNode;
 
-  private active: ActiveVoice[] = [];
+  /** All lifecycle bookkeeping lives in the pure ledger: released voices
+   * (tails, scheduled gate-offs) stay counted against MAX_VOICES and stay
+   * killable until truly silent — evicting on release defeated both. */
+  private ledger = new VoiceLedger<Voice>(() => this.ctx.currentTime, MAX_VOICES);
   private nextId = 1;
 
   private preset: Preset = PRESETS[0];
@@ -112,6 +106,7 @@ export class SynthEngine implements SynthLike {
     this.masterGain.gain.value = this.masterVolume;
     this.toneFilter.connect(this.masterGain).connect(ctx.destination);
 
+    this.ledger.onStolen = (id) => this.onVoiceStolen?.(id);
     this.applyPresetDefaults();
     this.ctx.onstatechange = () => this.onStateChange?.();
   }
@@ -138,28 +133,12 @@ export class SynthEngine implements SynthLike {
     return this.ctx.state === 'suspended';
   }
 
-  /** Start a note, optionally at a future time (lookahead scheduling). */
+  /** Start a note, optionally at a future time (lookahead scheduling).
+   * Voice stealing (R-4.2) counts active AND releasing voices, stealing the
+   * quietest (oldest release tail) first — the stolen id is reported so the
+   * registry can drop its entry (N1). */
   noteOn(midi: number, velocity: number, when = this.ctx.currentTime): number {
-    // Entries whose scheduled off has passed are release tails now, not
-    // active voices — sweep them (in place, no allocation) before counting.
-    const now = this.ctx.currentTime;
-    let w = 0;
-    for (let r = 0; r < this.active.length; r++) {
-      const e = this.active[r];
-      if (e.offAt !== undefined && e.offAt <= now) continue;
-      this.active[w++] = e;
-    }
-    this.active.length = w;
-    // Voice stealing: oldest first (R-4.2), killed with an anti-click fade.
-    // The stolen id is reported so the registry can drop its entry (N1) —
-    // otherwise NOTES SOUNDING keeps listing silent pitches.
-    while (this.active.length >= MAX_VOICES) {
-      const oldest = this.active.shift();
-      if (oldest) {
-        oldest.voice.kill();
-        this.onVoiceStolen?.(oldest.id);
-      }
-    }
+    this.ledger.makeRoom();
     const id = this.nextId++;
     const voice = this.preset.createVoice(
       this.ctx,
@@ -169,43 +148,39 @@ export class SynthEngine implements SynthLike {
       this.shared,
       when,
     );
-    this.active.push({ id, voice, startedAt: when });
+    this.ledger.add(id, voice, when);
     return id;
   }
 
-  /** Release a note, optionally at a future time. A future off keeps the
-   * entry active (and killable) until its time passes. */
+  /** Release a note, optionally at a future time. Released voices stay in
+   * the ledger — counted and killable — until their tail is truly silent. */
   noteOff(id: number, when = this.ctx.currentTime): void {
-    const idx = this.active.findIndex((v) => v.id === id);
-    if (idx === -1) return;
-    const entry = this.active[idx];
-    entry.voice.release(when);
-    if (when <= this.ctx.currentTime) this.active.splice(idx, 1);
-    else entry.offAt = when;
+    this.ledger.release(id, when);
   }
 
   /** Immediate hard stop of ONE voice — cancels a scheduled-but-unsounded
    * arp note silently, or cuts a sounding one with the anti-click fade. */
   kill(id: number): void {
-    const idx = this.active.findIndex((v) => v.id === id);
-    if (idx === -1) return;
-    const [entry] = this.active.splice(idx, 1);
-    entry.voice.kill();
+    this.ledger.kill(id);
   }
 
   releaseAll(): void {
-    for (const v of this.active) v.voice.release();
-    this.active = [];
+    this.ledger.releaseAll();
   }
 
-  /** Hard stop — panic. */
+  /** Hard stop — panic. Walks BOTH lists: sounding voices, scheduled arp
+   * notes, and ringing release tails all die here. */
   killAll(): void {
-    for (const v of this.active) v.voice.kill();
-    this.active = [];
+    this.ledger.killAll();
   }
 
   get activeVoiceCount(): number {
-    return this.active.length;
+    return this.ledger.activeCount;
+  }
+
+  /** Everything audible or pending, incl. release tails (bounded by R-4.2). */
+  get totalVoiceCount(): number {
+    return this.ledger.totalCount;
   }
 
   get presetIndex(): number {
