@@ -17,8 +17,10 @@ vi.mock('../audio/synth-engine', () => {
     private toneOffset = 0;
     onStateChange?: () => void;
     onVoiceStolen?: (voiceId: number) => void;
+    /** Controllable so tests can simulate an iOS interruption (S4). */
+    runningState = true;
     get running(): boolean {
-      return true;
+      return this.runningState;
     }
     get presetIndex(): number {
       return this.preset;
@@ -70,6 +72,8 @@ import { AppController } from './controller';
 
 interface FakeSynthView {
   active: Map<number, number>;
+  runningState: boolean;
+  onStateChange?: () => void;
 }
 
 function fakeStorage(): Storage {
@@ -255,6 +259,38 @@ describe('B4: resetToDefaults releases latched buttons through the engine', () =
     expect(snap.heldExts).toEqual([]);
     expect(snap.latchedTypes).toEqual([]);
     expect(snap.latchedExts).toEqual([]);
+  });
+});
+
+describe('S4: AudioContext statechange reconciles the model', () => {
+  it('context dropping out of running (Siri/call) silences model and registry', () => {
+    const { ctl, win, synth } = makeRig();
+    win.dispatch('keydown', keyEvent('Digit3'));
+    win.dispatch('keydown', keyEvent('KeyA'));
+    expect(synth.active.size).toBe(3);
+
+    synth.runningState = false; // iOS interruption mid-chord
+    synth.onStateChange?.(); // the ctx statechange the engine forwards
+
+    expect(synth.active.size).toBe(0);
+    expect(ctl.registry.size).toBe(0);
+
+    // Keys are still physically held: their keyups must still be processed
+    // (heldCodes is intentionally NOT cleared by the reconcile).
+    synth.runningState = true;
+    win.dispatch('keyup', keyEvent('KeyA'));
+    win.dispatch('keyup', keyEvent('Digit3'));
+    expect(synth.active.size).toBe(0);
+    expect(ctl.registry.size).toBe(0);
+  });
+
+  it('statechange to running (normal wake) does not silence anything', () => {
+    const { win, synth } = makeRig();
+    win.dispatch('keydown', keyEvent('KeyA'));
+    expect(synth.active.size).toBe(1);
+    synth.onStateChange?.(); // running → still running
+    expect(synth.active.size).toBe(1);
+    win.dispatch('keyup', keyEvent('KeyA'));
   });
 });
 

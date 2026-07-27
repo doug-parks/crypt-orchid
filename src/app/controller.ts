@@ -99,7 +99,18 @@ export class AppController {
       this.coordinator.handle(ev);
       this.notify();
     };
-    this.synth.onStateChange = () => this.notify();
+    this.synth.onStateChange = () => {
+      // S4: iOS drops the context to suspended/interrupted on calls or Siri
+      // mid-chord — the graph is dead but the model still believes voices are
+      // live. Reconcile through the silence path. heldCodes is deliberately
+      // NOT cleared: keys physically held through the interruption still get
+      // their keyups afterwards, and those must be processed.
+      if (!this.synth.running) {
+        this.coordinator.silence();
+        this.synth.killAll();
+      }
+      this.notify();
+    };
     this.midi.onChange = () => this.notify();
     this.midi.onNote = (kind, midi, velocity) => {
       if (kind === 'on') {
@@ -173,7 +184,10 @@ export class AppController {
     // visibilitychange does NOT fire on same-window focus loss — blur does.
     target.addEventListener('blur', this.onBlur);
     document.addEventListener('visibilitychange', this.onVisibility);
+    // S4: iOS Safari does not reliably fire beforeunload — pagehide is the
+    // dependable companion (and fires before bfcache entry).
     target.addEventListener('beforeunload', this.onUnload);
+    target.addEventListener('pagehide', this.onUnload);
     // B3: pointerdown grants user activation only for pointerType 'mouse' —
     // touch grants it on pointerup/touchend. Without these, iPad never wakes.
     target.addEventListener('pointerdown', this.wake, { capture: true });
@@ -187,6 +201,7 @@ export class AppController {
     target.removeEventListener('blur', this.onBlur);
     document.removeEventListener('visibilitychange', this.onVisibility);
     target.removeEventListener('beforeunload', this.onUnload);
+    target.removeEventListener('pagehide', this.onUnload);
     target.removeEventListener('pointerdown', this.wake, { capture: true });
     target.removeEventListener('pointerup', this.wake, { capture: true });
     target.removeEventListener('touchend', this.wake, { capture: true });
