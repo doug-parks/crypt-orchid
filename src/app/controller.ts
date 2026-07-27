@@ -173,7 +173,11 @@ export class AppController {
     target.addEventListener('blur', this.onBlur);
     document.addEventListener('visibilitychange', this.onVisibility);
     target.addEventListener('beforeunload', this.onUnload);
+    // B3: pointerdown grants user activation only for pointerType 'mouse' —
+    // touch grants it on pointerup/touchend. Without these, iPad never wakes.
     target.addEventListener('pointerdown', this.wake, { capture: true });
+    target.addEventListener('pointerup', this.wake, { capture: true });
+    target.addEventListener('touchend', this.wake, { capture: true });
   }
 
   detach(target: Window): void {
@@ -183,6 +187,8 @@ export class AppController {
     document.removeEventListener('visibilitychange', this.onVisibility);
     target.removeEventListener('beforeunload', this.onUnload);
     target.removeEventListener('pointerdown', this.wake, { capture: true });
+    target.removeEventListener('pointerup', this.wake, { capture: true });
+    target.removeEventListener('touchend', this.wake, { capture: true });
   }
 
   private wake = (): void => {
@@ -224,6 +230,9 @@ export class AppController {
     this.notify();
   }
   noteUp(note: NoteId): void {
+    // B3: on touch, user activation lands on the UP half of the gesture — the
+    // resume that failed at noteDown succeeds here.
+    this.synth.resume();
     this.engine.noteUp(note);
     this.notify();
   }

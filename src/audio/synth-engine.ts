@@ -106,7 +106,11 @@ export class SynthEngine implements SynthLike {
 
   /** Resume on first user gesture (R-4.8). Safe to call repeatedly. */
   resume(): void {
-    if (this.ctx.state !== 'running') void this.ctx.resume();
+    if (this.ctx.state !== 'running') {
+      this.ctx.resume().catch(() => {
+        /* no user activation yet — retried on the next gesture (B3) */
+      });
+    }
   }
 
   suspendedHint(): boolean {
